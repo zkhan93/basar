@@ -1,0 +1,8 @@
+{
+  "id": "pi-bot-ov5647",
+  "resolution": [640, 480],
+  "intrinsics": {"fx": 645.0, "fy": 645.0, "cx": 320.0, "cy": 240.0},
+  "distortion": [0.0, 0.0, 0.0, 0.0, 0.0],
+  "mount": {"xyz_m": [0.0, 0.0, 0.0], "yaw_deg": 0.0, "pitch_deg": 0.0, "roll_deg": 0.0},
+  "notes": "NOT MEASURED - datasheet first guess, 2026-11-29. Raspberry Pi Camera Module v1 (OmniVision OV5647, 2592x1944) on pi-bot's CSI port. 640x480 is the sensor's 2x2-binned mode reading a 2560x1920 crop, so nearly the full field: datasheet HFOV 53.50 deg x 2560/2592 = 52.8 deg, fx = 320 / tan(26.4 deg) = 645 px. Square pixels assumed (fy = fx), principal point at the centre, no distortion. Mount is zero: the camera is not on the robot, so bearings are relative to its optical axis. Replace with a checkerboard calibration (build order step 6). Temporary: to be replaced by a Camera Module 3."
+}

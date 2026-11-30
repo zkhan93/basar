@@ -13,6 +13,7 @@ the two are separate projects that meet only on the wire.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — the shape, the wire, the
   camera-as-data file, and the build order
 - [docs/DECISIONS.md](docs/DECISIONS.md) — why each boundary is where it is
+- [docs/HARDWARE.md](docs/HARDWARE.md) — what it runs on today, measured
 
 ## The idea in three lines
 

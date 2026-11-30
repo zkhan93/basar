@@ -201,9 +201,10 @@ geometry:
 
 Each step ends with something that runs, the way Raneen's direction work did.
 
-0. **Pick and measure the hardware.** Which camera, on which Pi, at what
-   resolution; how much CPU is left on pi-bot next to `raneen-core` (~62% of
-   one core today). Record it in `docs/` before writing the shell.
+0. **Pick and measure the hardware.** *Done 2026-11-29* — a Camera Module v1
+   (OV5647) on pi-bot for now, a Camera Module 3 later; capture costs ~12% of
+   one core next to Raneen, leaving about three cores. See
+   [HARDWARE.md](HARDWARE.md) and `cameras/pi-bot-ov5647.json`.
 1. **Protocol, fixtures, harness.** `protocol/README.md` from §3; synthetic
    clips with **known ground truth** (a shape at a known pixel, so a known
    bearing) plus a few recorded ones; a fake shell that plays a file at its
@@ -224,9 +225,9 @@ Each step ends with something that runs, the way Raneen's direction work did.
 
 ## 7. Open questions
 
-- **Which camera, and which Pi?** A Camera Module 3 on pi-bot shares a CPU
-  already busy hearing; a second Pi, or the laptop over the LAN, does not.
-  Step 0 decides.
+- **Which camera, and which Pi?** Decided for now (step 0): pi-bot, beside
+  Raneen, with a Camera Module v1 until a Camera Module 3 arrives. Revisit
+  if step 4's detector does not fit in the CPU that is left.
 - **Raneen's azimuth runs the other way.** Raneen's ring frame has azimuth
   increasing *clockwise* seen from above (tap test, 2026-11-29). AD-9 picks
   the robotics convention, *counter-clockwise* (x forward, y left, z up).
