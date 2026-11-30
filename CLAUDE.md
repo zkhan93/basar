@@ -6,7 +6,7 @@ Guidance for Claude Code working in this repository.
 
 **Basar: frames in, facts out.** A camera core for a robot. A per-platform
 shell owns the camera and streams frames over AF_UNIX; the Rust core
-(`crates/basar-core`, not written yet) turns them into events — tracks,
+(`crates/basar-core`) turns them into events — tracks,
 motion, bearings — on stdout and ZeroMQ. Its sibling is Raneen
 (`~/repos/respeaker-openai-assistant`), the robot's hearing; most of the
 boundaries here are Raneen's, applied to light.
@@ -29,6 +29,23 @@ in [docs/DECISIONS.md](docs/DECISIONS.md), before moving any boundary.**
 7. **No async runtime in the Rust core**, as in Raneen.
 8. **`docs/DECISIONS.md` is amend-in-place.** Never delete rationale.
 9. **Hardware facts are measured and say how** (`cameras/*.json` notes).
+
+## Commands
+
+```bash
+tools/build-core.sh                       # fmt, clippy, tests, release build (Docker toolchain)
+cargo test --release --manifest-path crates/basar-core/Cargo.toml   # if Rust is installed
+./protocol/run-suite.sh                   # every case, Python stand-in core
+./protocol/run-suite.sh --only contract "crates/basar-core/target/release/basar-core serve --frame-socket {socket} --camera {camera}"
+uv run --no-project --with pytest python -m pytest -q protocol/tests
+uvx ruff check protocol tools && uvx ruff format --check protocol tools
+python3 tools/play-scene.py  +  python3 tools/basar-watch.py      # run it and watch it
+```
+
+The core's modules map one-to-one onto the architecture (see the table at
+the top of `src/main.rs`); `serve.rs` is the only file that wires them
+together. Keep it that way: a new analyser is a new module with a frame-bus
+cursor, not a branch in an existing one.
 
 ## Working here
 

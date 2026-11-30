@@ -6,14 +6,33 @@ on:
   pull_request:
 
 jobs:
-  conformance:
+  python:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
       - name: Lint
-        run: uvx ruff check protocol && uvx ruff format --check protocol
+        run: uvx ruff check protocol tools && uvx ruff format --check protocol tools
       - name: Unit tests (bearing maths, scene renderer)
         run: uv run --no-project --with pytest python -m pytest -q protocol/tests
       - name: Conformance suite against the Python stand-in core
         run: ./protocol/run-suite.sh
+
+  rust:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: crates/basar-core
+    steps:
+      - uses: actions/checkout@v4
+      - name: Format, lint, test, build
+        run: |
+          cargo fmt --check
+          cargo clippy --release --all-targets -- -D warnings
+          cargo test --release
+          cargo build --release
+      - name: Conformance — contract cases against the Rust core
+        working-directory: .
+        run: >
+          ./protocol/run-suite.sh --only contract
+          "crates/basar-core/target/release/basar-core serve --frame-socket {socket} --camera {camera}"

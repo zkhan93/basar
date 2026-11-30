@@ -8,6 +8,7 @@ and reports what it sees, as events, to whoever is listening. It is the
 vision half of a robot whose hearing is [Raneen](https://github.com/zkhan93/respeaker-openai-assistant);
 the two are separate repos and meet only on the wire.
 
+- **A guided tour with diagrams — read this first** → [HOW-IT-WORKS.md](HOW-IT-WORKS.md)
 - **Why each boundary is where it is** → [DECISIONS.md](DECISIONS.md) (`AD-1`…)
 - Raneen's own reasoning, which most of this is borrowed from →
   its `docs/ARCHITECTURE.md` and `docs/DECISIONS.md` (AD-16 above all)
@@ -214,8 +215,11 @@ Each step ends with something that runs, the way Raneen's direction work did.
    core; a Python stand-in core (`doubles/fake-core.py`) that passes all 9
    cases, so the harness is proven against something other than itself.
    Recorded clips come with the Pi shell (step 5).
-2. **Core skeleton.** Ingest, FrameBus, `ready`, `health`, `bye`. No vision
-   yet — proves the frame path, drops and latency.
+2. **Core skeleton.** *Done 2026-11-29* — `crates/basar-core`: ingest,
+   frame bus, event bus (stdout + ZeroMQ), `ready` / `health` / `bye`, every
+   broken-stream error. Passes the suite's contract cases; 15 unit tests.
+   `tools/play-scene.py` and `tools/basar-watch.py` to run and watch it.
+   [HOW-IT-WORKS.md](HOW-IT-WORKS.md) walks through it with diagrams.
 3. **Motion analyser.** No model: frame differencing → `motion` with a
    bearing. Cheap, and enough to prove geometry end to end.
 4. **Detector + tracker.** A person detector behind the backend trait;

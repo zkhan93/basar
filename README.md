@@ -8,8 +8,10 @@ events on a bus, for whoever is listening. It is the vision half of a robot
 whose hearing is [Raneen](https://github.com/zkhan93/respeaker-openai-assistant);
 the two are separate projects that meet only on the wire.
 
-**Status: the contract and its test suite exist; the core does not yet.**
-The baseline:
+**Status:** the contract, its test suite, and a Rust core that carries frames
+end to end (no analysers yet — motion is next).
+
+**Start with [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md)** — a guided tour with diagrams. Then:
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — the shape, the wire, the
   camera-as-data file, and the build order
@@ -17,6 +19,15 @@ The baseline:
 - [docs/HARDWARE.md](docs/HARDWARE.md) — what it runs on today, measured
 - [protocol/README.md](protocol/README.md) — the wire contract; `./protocol/run-suite.sh`
   checks a core against it
+
+## Try it
+
+```bash
+tools/build-core.sh               # build the Rust core (Docker; or cargo build --release)
+python3 tools/play-scene.py       # a stand-in camera shell, looping a test scene
+python3 tools/basar-watch.py      # in another terminal: what the core reports
+./protocol/run-suite.sh           # the conformance suite
+```
 
 ## The idea in three lines
 
