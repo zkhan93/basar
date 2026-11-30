@@ -87,24 +87,25 @@ draws boxes, a recorder. Basar never knows which are listening.
 
 ---
 
-## 3. The wire (draft — becomes `protocol/README.md` in step 1)
+## 3. The wire (summary — the contract is [`protocol/README.md`](../protocol/README.md))
 
 ### 3.1 Frames: shell → core
 
 An AF_UNIX stream the shell **listens** on and the core **connects** to
 (Raneen's direction, so a core restart does not need the camera reopened).
 
-Each frame is a fixed 32-byte little-endian header, then the pixels:
+Each frame is a fixed 32-byte little-endian header, then the pixels
+(exact offsets in `protocol/README.md` §2):
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `magic` | `u32` | `"BSR1"` — a desynchronised stream fails loudly |
+| `magic` | 4 bytes | `BSR1` — a desynchronised stream fails loudly |
 | `seq` | `u32` | frame number from the shell; a gap is a drop the shell made |
 | `captured_ns` | `u64` | **when the sensor captured it**, `CLOCK_MONOTONIC` ns (AD-5) |
 | `width`, `height` | `u16` × 2 | must equal what `ready` declared, or the core exits |
 | `stride` | `u32` | bytes per row (≥ width × 3) |
 | `bytes` | `u32` | pixel payload length, = stride × height |
-| `reserved` | `u32` × 2 | zero; room for a shared-memory handle later |
+| `flags` | `u32` | zero; room for a shared-memory mode later |
 
 Pixels are **RGB24, top row first** (AD-3). Resolution is fixed for a session
 and declared up front. Frame *rate* is not part of the contract at all: time
@@ -113,7 +114,7 @@ comes from `captured_ns`, never from counting frames or watching them arrive.
 **Size, so nobody has to guess:** 640×480 RGB is 0.92 MB a frame — 13.8 MB/s
 at 15 fps, nothing for a Unix socket on a Pi 4. 1280×720 at 30 fps is 83 MB/s,
 where the copy starts to cost CPU; that is the point to move to shared memory
-(a `memfd` passed over the same socket), which the reserved header words leave
+(a `memfd` passed over the same socket), which the `flags` word leaves
 room for. Not before it is measured.
 
 **The shell never blocks on the core** (AD-4). If the core has not taken the
@@ -169,7 +170,7 @@ geometry:
   "resolution": [640, 480],
   "intrinsics": {"fx": 507.0, "fy": 507.0, "cx": 320.0, "cy": 240.0},
   "distortion": [0.0, 0.0, 0.0, 0.0, 0.0],
-  "mount": {"xyz_m": [0.10, 0.0, 0.25], "yaw_deg": 0.0, "pitch_deg": -10.0, "roll_deg": 0.0},
+  "mount": {"xyz_m": [0.10, 0.0, 0.25], "yaw_deg": 0.0, "pitch_deg": 10.0, "roll_deg": 0.0},
   "notes": "how and when these were measured"
 }
 ```
@@ -177,7 +178,9 @@ geometry:
 - **Intrinsics** turn a pixel into a ray: `azimuth = −atan((u − cx) / fx)`
   before mounting. A data sheet's field of view is a fine first guess
   (`fx = (width / 2) / tan(hfov / 2)`); a checkerboard calibration replaces it.
-- **Mount** places that ray in the robot's frame. Until the camera is on the
+- **Mount** places that ray in the robot's frame (REP-103 signs: positive
+  yaw turns left, positive pitch tilts **down** — the example is tilted 10°
+  down; `protocol/README.md` §5.2 has the maths). Until the camera is on the
   robot, it is zero and bearings are relative to the camera's own axis.
 - The values are **measured, and the file says how** — Raneen's mic geometry
   was inferred once from speech near a wall and came out mirrored. A tool that
@@ -205,10 +208,12 @@ Each step ends with something that runs, the way Raneen's direction work did.
    (OV5647) on pi-bot for now, a Camera Module 3 later; capture costs ~12% of
    one core next to Raneen, leaving about three cores. See
    [HARDWARE.md](HARDWARE.md) and `cameras/pi-bot-ov5647.json`.
-1. **Protocol, fixtures, harness.** `protocol/README.md` from §3; synthetic
-   clips with **known ground truth** (a shape at a known pixel, so a known
-   bearing) plus a few recorded ones; a fake shell that plays a file at its
-   own timestamps; `conform.py` that drives any core and asserts on events.
+1. **Protocol, fixtures, harness.** *Done 2026-11-29* — `protocol/README.md`;
+   synthetic scenes with exact truth (`scene.py`) and the reference bearing
+   maths (`bearing.py`); `conform.py`, which plays the shell and checks any
+   core; a Python stand-in core (`doubles/fake-core.py`) that passes all 9
+   cases, so the harness is proven against something other than itself.
+   Recorded clips come with the Pi shell (step 5).
 2. **Core skeleton.** Ingest, FrameBus, `ready`, `health`, `bye`. No vision
    yet — proves the frame path, drops and latency.
 3. **Motion analyser.** No model: frame differencing → `motion` with a

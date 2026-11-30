@@ -1,0 +1,19 @@
+name: protocol
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  conformance:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Lint
+        run: uvx ruff check protocol && uvx ruff format --check protocol
+      - name: Unit tests (bearing maths, scene renderer)
+        run: uv run --no-project --with pytest python -m pytest -q protocol/tests
+      - name: Conformance suite against the Python stand-in core
+        run: ./protocol/run-suite.sh

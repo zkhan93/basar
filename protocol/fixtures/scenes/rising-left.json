@@ -1,0 +1,8 @@
+{
+  "description": "a green square on the left rises from low to high over 3 s — exercises elevation",
+  "frames": 45, "fps": 15,
+  "background": [40, 40, 60],
+  "objects": [
+    {"id": "square", "color": [40, 220, 60], "size": [50, 50], "path": [[0, [150, 420]], [44, [150, 60]]]}
+  ]
+}

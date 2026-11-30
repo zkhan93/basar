@@ -8,12 +8,15 @@ events on a bus, for whoever is listening. It is the vision half of a robot
 whose hearing is [Raneen](https://github.com/zkhan93/respeaker-openai-assistant);
 the two are separate projects that meet only on the wire.
 
-**Status: design.** No code yet. The baseline is written down first:
+**Status: the contract and its test suite exist; the core does not yet.**
+The baseline:
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — the shape, the wire, the
   camera-as-data file, and the build order
 - [docs/DECISIONS.md](docs/DECISIONS.md) — why each boundary is where it is
 - [docs/HARDWARE.md](docs/HARDWARE.md) — what it runs on today, measured
+- [protocol/README.md](protocol/README.md) — the wire contract; `./protocol/run-suite.sh`
+  checks a core against it
 
 ## The idea in three lines
 

@@ -1,0 +1,8 @@
+{
+  "id": "test-640x480",
+  "resolution": [640, 480],
+  "intrinsics": {"fx": 600.0, "fy": 600.0, "cx": 320.0, "cy": 240.0},
+  "distortion": [0.0, 0.0, 0.0, 0.0, 0.0],
+  "mount": {"xyz_m": [0.0, 0.0, 0.0], "yaw_deg": 0.0, "pitch_deg": 0.0, "roll_deg": 0.0},
+  "notes": "Synthetic camera for conformance: round numbers, no mount, so a bearing is atan of a pixel offset over 600."
+}
