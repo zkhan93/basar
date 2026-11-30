@@ -68,7 +68,6 @@ impl Camera {
 
     /// (azimuth, elevation) in degrees of continuous pixel `(u, v)` (§5.1),
     /// in the robot's frame: azimuth positive to the left, elevation up.
-    #[allow(dead_code)] // the motion analyser (step 3) is the first caller
     pub fn bearing(&self, u: f64, v: f64) -> (f64, f64) {
         // The ray in the camera's frame: x forward, y left, z up — so right
         // of centre is −y and below centre is −z.

@@ -36,7 +36,7 @@ in [docs/DECISIONS.md](docs/DECISIONS.md), before moving any boundary.**
 tools/build-core.sh                       # fmt, clippy, tests, release build (Docker toolchain)
 cargo test --release --manifest-path crates/basar-core/Cargo.toml   # if Rust is installed
 ./protocol/run-suite.sh                   # every case, Python stand-in core
-./protocol/run-suite.sh --only contract "crates/basar-core/target/release/basar-core serve --frame-socket {socket} --camera {camera}"
+./protocol/run-suite.sh "crates/basar-core/target/release/basar-core serve --frame-socket {socket} --camera {camera}"   # every case, the Rust core
 uv run --no-project --with pytest python -m pytest -q protocol/tests
 uvx ruff check protocol tools && uvx ruff format --check protocol tools
 python3 tools/play-scene.py  +  python3 tools/basar-watch.py      # run it and watch it

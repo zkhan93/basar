@@ -4,10 +4,11 @@ A guided tour, with pictures. [ARCHITECTURE.md](ARCHITECTURE.md) is the
 reference and [DECISIONS.md](DECISIONS.md) the reasons; this is the one to
 read first.
 
-**Status (2026-11-29):** the frame path works end to end — a shell (for now
+**Status (2026-11-30):** the frame path works end to end — a shell (for now
 a scene player) streams frames, the Rust core receives, checks and counts
 them, and reports `ready` / `health` / `bye` on stdout and ZeroMQ. The first
-analyser, motion, is the next step. Parts not built yet are marked *(planned)*.
+analyser, motion, sees what changed and says in which direction (§8). Parts
+not built yet are marked *(planned)*.
 
 ---
 
@@ -119,7 +120,7 @@ flowchart LR
     subgraph core["basar-core"]
         INGEST["<b>ingest</b> thread<br/>ingest.rs + frame.rs<br/><i>read · validate</i>"]
         FB[("<b>frame bus</b><br/>frame_bus.rs<br/><i>newest frame only</i>")]
-        A1["motion analyser<br/><i>(step 3)</i>"]
+        A1["<b>motion</b> thread<br/>motion.rs<br/><i>what changed, where</i>"]
         A2["person detector<br/><i>(step 4)</i>"]
         CMDS["<b>command</b> thread<br/>serve.rs"]
         LOOP["<b>session loop</b><br/>serve.rs<br/><i>health every 2 s</i>"]
@@ -149,7 +150,7 @@ Threads, and why each exists:
 | Thread | Does | Why it is separate |
 | --- | --- | --- |
 | ingest | reads the socket, validates, counts, publishes | never does anything slow, so the shell is never kept waiting |
-| each analyser *(step 3+)* | takes the newest frame, finds things, publishes events | a slow detector must not slow a fast one, or the ingest |
+| each analyser (motion; more from step 4) | takes the newest frame, finds things, publishes events | a slow detector must not slow a fast one, or the ingest |
 | command | reads stdin | a blocking read must not stop the health timer |
 | session loop | health every 2 s; acts on commands and failures | one place decides how the session ends |
 | one per sink | writes events to stdout / ZeroMQ | a stalled reader of one must not hold up the other |
@@ -256,7 +257,42 @@ same cases.
 
 ---
 
-## 8. How it is tested without a camera
+## 8. Finding motion
+
+The first analyser, `motion.rs`, has no model and no idea *what* moved — only
+*that* something changed, and in which direction. It is cheap enough for
+every frame on a Pi, and it proves the whole chain: pixels in, a bearing in
+the robot's frame out.
+
+```mermaid
+flowchart LR
+    F["newest frame<br/>640×480"] --> G["sample a grid<br/><i>every 8th pixel:<br/>80×60 = 4,800</i>"]
+    G --> C{"compare with the<br/>last frame <i>it</i> saw<br/><i>any channel moved<br/>more than 40?</i>"}
+    C -- "fewer than 3<br/>changed" --> N["nothing<br/><i>(noise)</i>"]
+    C -- "3 or more" --> B["box around every<br/>changed sample"]
+    B --> BR["bearing of the<br/>box's centre<br/><i>camera.rs, §7</i>"]
+    BR --> E["<b>motion</b><br/>box · azimuth ·<br/>elevation · amount"]
+```
+
+Three choices worth knowing:
+
+- **Every colour channel, not brightness.** A red square on a grey wall can
+  have the same brightness, and a brightness-only detector would miss it.
+  The `crossing` test scene is built that way on purpose.
+- **"Previous" is the previous frame *it saw*.** Motion reads the frame bus
+  like any analyser, so when it falls behind it compares across a bigger
+  gap. The box gets bigger; it is never about an old frame.
+- **The box covers where it was *and* where it is.** Differencing sees both
+  the place a thing left and the place it arrived, so the centre sits
+  between them, half a step behind. For a direction to turn towards, that
+  is close enough. Tracking a thing over time is the detector's job (step 4).
+
+Each analysed frame counts in `health.frames_analysed.motion`, and each
+`motion` event adds to `latency_ms`, from capture to publish.
+
+---
+
+## 9. How it is tested without a camera
 
 ```mermaid
 flowchart LR
@@ -276,16 +312,17 @@ No recording can do that.
 - `./protocol/run-suite.sh` — every case, against the Python stand-in core.
 - `./protocol/run-suite.sh --only contract "<core command>"` — lifecycle,
   frame accounting and broken streams. The Rust core passes these today.
-- `--only motion` — bearings, from step 3.
+- `--only motion` — bearings, checked frame by frame against the truth.
+  The Rust core passes all 10 cases; its worst bearing is 1.2° off.
 
 The Python stand-in (`protocol/doubles/fake-core.py`) is a second, separate
-implementation, so the harness is never only tested against itself. It
-already does motion, which is how the motion cases were proven before the
-Rust core has an analyser.
+implementation, so the harness is never only tested against itself. It did
+motion first, which is how the motion cases were proven before the Rust core
+had an analyser.
 
 ---
 
-## 9. Watching it
+## 10. Watching it
 
 ```bash
 tools/build-core.sh                      # build the Rust core (Docker; or cargo build --release)
@@ -296,21 +333,21 @@ python3 tools/basar-watch.py             # terminal 2: what the core reports
 ```
 watching tcp://127.0.0.1:5560 — Ctrl-C to stop
 
-23:19:51.6  (joined late: `ready` was missed — this is camera test-640x480)
-23:19:51.6  health     26 frames in  ·  no analysers  ·  drops: shell 0  ·  latency —
-23:19:53.6  health     15.0 fps in  ·  no analysers  ·  drops: shell 0  ·  latency —
-23:19:55.6  health     15.0 fps in  ·  no analysers  ·  drops: shell 0  ·  latency —
-23:19:56.8  bye        the core stopped cleanly
+12:57:35.5  (joined late: `ready` was missed — this is camera test-640x480)
+12:57:35.5  motion      17° right     level   box 74–85% × 43–57%  changed 0.5%   ← started
+12:57:35.8  health     236 frames in  ·  motion 236 total  ·  drops: shell 0  ·  latency 1 ms (max 2)
+12:57:36.5  motion       2° right     level   box 48–57% × 43–57%  changed 0.3%   moved from 17° right
+12:57:37.5  motion       14° left     level   box 21–32% × 43–57%  changed 0.3%   moved from 2° right
+12:57:37.8  health     15.0 fps in  ·  motion 15.0/s  ·  drops: shell 0  ·  latency 1 ms (max 1)
+12:57:38.2  motion      22° right     level   box 81–92% × 43–57%  changed 0.5%   moved from 14° left
 ```
 
-Once there is an analyser, motion appears too — summarised by default
-(started, moved by 15° or more, stopped), every event with `--motion all`:
-
-```
-23:41:07.9  motion        34° left    0° level   box 74–84% × 44–56%  changed 1.1%   ← started
-23:41:08.6  motion        12° left    0° level   box 61–71% × 44–56%  changed 1.1%   moved from 34° left
-23:41:10.2  motion     stopped, last seen 30° right (21 similar not shown)
-```
+That is the `crossing` scene on a loop: the square enters on the right,
+crosses to the left, and the loop puts it back on the right. Motion is
+summarised by default — a line when it starts, when it has moved by 15° or
+more, and when it stops (`stopped, last seen …` after 1 s of nothing);
+`--motion all` prints every event. `motion 15.0/s` means the analyser keeps
+up with every frame; when it cannot, that number falls below `fps in`.
 
 **Why `ready` is often missed:** ZeroMQ drops whatever a publisher sends
 before a subscriber has finished connecting, and the core sends `ready` the
@@ -320,7 +357,7 @@ event. (Raneen handles the same thing by repeating its format message every
 
 ---
 
-## 10. Where to find things
+## 11. Where to find things
 
 | You want to… | Look at |
 | --- | --- |
@@ -329,7 +366,8 @@ event. (Raneen handles the same thing by repeating its format message every
 | change how frames are read or checked | `crates/basar-core/src/frame.rs` |
 | change what happens in a session | `crates/basar-core/src/serve.rs` |
 | change pixel → bearing | `camera.rs` **and** `protocol/bearing.py`, together |
-| add an analyser *(step 3)* | a new module that reads a frame-bus cursor and publishes events |
+| add an analyser | a new module like `motion.rs`: a frame-bus cursor in, events out; one spawn in `serve.rs` |
+| change how motion is found | `crates/basar-core/src/motion.rs` (the double's copy is `protocol/doubles/fake-core.py`) |
 | test a core | `protocol/run-suite.sh` |
 | see what a running core says | `tools/basar-watch.py` |
 | know what hardware it runs on | `docs/HARDWARE.md`, `cameras/*.json` |

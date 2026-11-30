@@ -1,7 +1,8 @@
 # Basar — Architecture
 
-**Status:** proposed, 2026-11-29. Nothing is implemented. This is the baseline
-the code will be held to; argue with it here before arguing with it in code.
+**Status:** proposed 2026-11-29; steps 0–3 of the build order (§6) are built.
+This is the baseline the code is held to; argue with it here before arguing
+with it in code.
 
 **Basar (بصر) is sight. Frames in, facts out.** A camera core that looks,
 and reports what it sees, as events, to whoever is listening. It is the
@@ -220,8 +221,10 @@ Each step ends with something that runs, the way Raneen's direction work did.
    broken-stream error. Passes the suite's contract cases; 15 unit tests.
    `tools/play-scene.py` and `tools/basar-watch.py` to run and watch it.
    [HOW-IT-WORKS.md](HOW-IT-WORKS.md) walks through it with diagrams.
-3. **Motion analyser.** No model: frame differencing → `motion` with a
-   bearing. Cheap, and enough to prove geometry end to end.
+3. **Motion analyser.** *Done 2026-11-30* — `motion.rs`: frame differencing
+   on an 8-pixel grid, per colour channel → `motion` with a bearing;
+   `frames_analysed` and `latency_ms` in `health`. The Rust core passes all
+   10 suite cases (worst bearing 1.2° off, ~2 ms capture → event).
 4. **Detector + tracker.** A person detector behind the backend trait;
    `appeared` / `moved` / `disappeared`. The backend is chosen by measuring
    two on the Pi here.

@@ -9,7 +9,7 @@ whose hearing is [Raneen](https://github.com/zkhan93/respeaker-openai-assistant)
 the two are separate projects that meet only on the wire.
 
 **Status:** the contract, its test suite, and a Rust core that carries frames
-end to end (no analysers yet — motion is next).
+end to end and reports motion with its bearing. A person detector is next.
 
 **Start with [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md)** — a guided tour with diagrams. Then:
 

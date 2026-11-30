@@ -14,6 +14,15 @@ pub enum Event {
         analysers: Vec<String>,
         backend: String,
     },
+    /// Something changed in a frame (§4.2). `bbox` is `box` on the wire
+    /// (`box` is a Rust keyword), 0–1 of the image.
+    Motion {
+        captured_ns: u64,
+        bbox: [f64; 4],
+        azimuth: f64,
+        elevation: f64,
+        amount: f64,
+    },
     Health(Health),
     Pong,
     Error {
@@ -44,6 +53,22 @@ impl Event {
                 "ready",
                 json!({"protocol": 1, "resolution": resolution,
                        "analysers": analysers, "backend": backend}),
+            ),
+            Event::Motion {
+                captured_ns,
+                bbox,
+                azimuth,
+                elevation,
+                amount,
+            } => (
+                "motion",
+                json!({
+                    "captured_ns": captured_ns,
+                    "box": bbox.map(round4),
+                    "azimuth": round1(*azimuth),
+                    "elevation": round1(*elevation),
+                    "amount": round4(*amount),
+                }),
             ),
             Event::Health(h) => (
                 "health",
@@ -77,6 +102,10 @@ fn round1(x: f64) -> f64 {
     (x * 10.0).round() / 10.0
 }
 
+fn round4(x: f64) -> f64 {
+    (x * 10_000.0).round() / 10_000.0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -97,6 +126,26 @@ mod tests {
             assert_eq!(v["core"], "basar");
             assert_eq!(v["camera"], "front");
         }
+    }
+
+    #[test]
+    fn motion_calls_bbox_box_on_the_wire_and_rounds() {
+        let m = Event::Motion {
+            captured_ns: 7,
+            bbox: [0.1, 0.2, 0.333333, 0.4],
+            azimuth: 12.345,
+            elevation: -3.06,
+            amount: 0.012345,
+        };
+        let v: Value = serde_json::from_str(&m.encode("c")).unwrap();
+        assert_eq!(v["type"], "motion");
+        assert_eq!(v["captured_ns"], 7);
+        assert_eq!(v["box"][2], 0.3333);
+        assert_eq!(
+            (v["azimuth"].as_f64(), v["elevation"].as_f64()),
+            (Some(12.3), Some(-3.1))
+        );
+        assert_eq!(v["amount"], 0.0123);
     }
 
     #[test]

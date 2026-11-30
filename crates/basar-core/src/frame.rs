@@ -14,7 +14,6 @@ const MAGIC: &[u8; 4] = b"BSR1";
 
 /// A frame as the analysers see it. Shared read-only through the frame bus.
 #[derive(Debug)]
-#[allow(dead_code)] // the pixels' first reader is the motion analyser (step 3)
 pub struct Frame {
     /// The shell's frame number; a gap is frames the shell dropped.
     pub seq: u32,

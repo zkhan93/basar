@@ -69,6 +69,8 @@ class Health:
 
     def line(self, e: dict) -> str:
         prev, self.last = self.last, e
+        if prev and e.get("frames_received", 0) < prev.get("frames_received", 0):
+            prev = None  # counters went backwards: a new session (no `bye` was heard)
         dt = (e["ts"] - prev["ts"]) if prev else 0
         received = e.get("frames_received", 0)
         analysed = e.get("frames_analysed") or {}
@@ -163,6 +165,7 @@ def main() -> int:
                         out(text)
                     last_health_key = key
                 elif kind == "ready":
+                    health.last = None
                     w, h = e.get("resolution", ["?", "?"])
                     analysers = ", ".join(e.get("analysers") or []) or "none yet"
                     print()
@@ -174,6 +177,8 @@ def main() -> int:
                     out(f"ERROR      {e.get('message')}")
                 elif kind == "bye":
                     out("bye        the core stopped cleanly")
+                    health.last = None  # the next session's counters start again
+                    introduced = False
                 else:
                     rest = {k: v for k, v in e.items() if k not in ("type", "core", "camera", "ts")}
                     out(f"{kind:<10} {json.dumps(rest)}")

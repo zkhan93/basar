@@ -11,6 +11,8 @@ serde_json = "1"
 # The optional ZeroMQ PUB socket (§4.4). The same crate and version as
 # Raneen's core, so both cores publish the same way and build the same way.
 zmq = "0.10.0"
+# clock_gettime(CLOCK_MONOTONIC): latency is measured on the shell's clock (AD-5).
+libc = "0.2"
 
 [profile.release]
 lto = true

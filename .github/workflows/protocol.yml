@@ -31,8 +31,8 @@ jobs:
           cargo clippy --release --all-targets -- -D warnings
           cargo test --release
           cargo build --release
-      - name: Conformance — contract cases against the Rust core
+      - name: Conformance — every case against the Rust core
         working-directory: .
         run: >
-          ./protocol/run-suite.sh --only contract
+          ./protocol/run-suite.sh
           "crates/basar-core/target/release/basar-core serve --frame-socket {socket} --camera {camera}"

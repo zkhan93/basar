@@ -3,9 +3,10 @@
 //!
 //! ```text
 //! read camera.json ─▶ connect ─▶ ready ─▶ ┌ ingest thread:  socket → frame bus
+//!                                          ├ motion thread:  frame bus → `motion`
 //!                                          ├ command thread: stdin  → control
 //!                                          └ this thread:    control + health every 2 s
-//!                       stdin EOF / quit ─▶ final health ─▶ bye ─▶ exit 0
+//!   stdin EOF / quit ─▶ close the frame bus, join analysers ─▶ final health ─▶ bye ─▶ exit 0
 //!                       broken stream    ─▶ error             ─▶ exit 1
 //! ```
 //!
@@ -24,6 +25,7 @@ use crate::bus::frame_bus::FrameBus;
 use crate::camera::Camera;
 use crate::health::Stats;
 use crate::ingest::{self, End};
+use crate::motion;
 use crate::protocol::Event;
 
 const HEALTH_EVERY: Duration = Duration::from_secs(2);
@@ -65,7 +67,7 @@ pub fn run(config: Config) -> u8 {
             Err(e) => return startup_error(&camera.id, &e),
         }
     }
-    let events = EventBus::new(&camera.id, sinks);
+    let events = Arc::new(EventBus::new(&camera.id, sinks));
 
     // 3. Connect: the shell is listening (§1.1).
     let stream = match UnixStream::connect(&config.frame_socket) {
@@ -82,7 +84,7 @@ pub fn run(config: Config) -> u8 {
     // 4. Ready. The shell sends no frame before this (§1.3).
     events.publish(Event::Ready {
         resolution: [camera.width, camera.height],
-        analysers: vec![],
+        analysers: vec![motion::NAME.into()],
         backend: "none".into(),
     });
     eprintln!(
@@ -109,6 +111,17 @@ pub fn run(config: Config) -> u8 {
             let _ = control.send(Control::Ingest(end));
         });
     }
+    // Analysers: each is a frame-bus reader on its own thread, at its own
+    // pace (AD-4). Adding one is a cursor and a thread here, nothing else.
+    let analysers = vec![{
+        let (cursor, camera, events, stats) = (
+            frames.cursor(),
+            camera.clone(),
+            Arc::clone(&events),
+            Arc::clone(&stats),
+        );
+        std::thread::spawn(move || motion::run(cursor, &camera, &events, &stats))
+    }];
     std::thread::spawn(move || read_commands(control));
 
     // 5. The session loop: act on control messages, report health on time.
@@ -137,7 +150,14 @@ pub fn run(config: Config) -> u8 {
         }
     };
 
-    // 6. A clean end: the final health, then bye, both delivered before exit.
+    // 6. Stop the analysers before the last report, so its counts are final
+    //    and no `motion` can follow `bye`. Closing the bus is the signal.
+    frames.close();
+    for analyser in analysers {
+        let _ = analyser.join();
+    }
+
+    // 7. A clean end: the final health, then bye, both delivered before exit.
     if code == 0 {
         events.publish(Event::Health(stats.report()));
         events.publish(Event::Bye);

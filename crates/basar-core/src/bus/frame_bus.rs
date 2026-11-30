@@ -29,7 +29,6 @@ struct State {
 }
 
 /// What a reader gets back from [`Cursor::next`].
-#[allow(dead_code)] // the motion analyser (step 3) is the first reader
 pub enum Next {
     /// The newest frame, and how many published frames this reader skipped.
     Frame(Arc<Frame>, u64),
@@ -66,7 +65,6 @@ impl FrameBus {
 
     /// A reader that starts with nothing seen: its first frame is whatever
     /// is newest when it first asks.
-    #[allow(dead_code)] // the motion analyser (step 3) is the first reader
     pub fn cursor(self: &Arc<Self>) -> Cursor {
         Cursor {
             bus: Arc::clone(self),
@@ -82,7 +80,6 @@ pub struct Cursor {
 
 impl Cursor {
     /// The newest frame this cursor has not seen, waiting up to `timeout`.
-    #[allow(dead_code)] // the motion analyser (step 3) is the first reader
     pub fn next(&mut self, timeout: Duration) -> Next {
         let s = self.bus.state.lock().unwrap_or_else(|e| e.into_inner());
         let (s, _) = self

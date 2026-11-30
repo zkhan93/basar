@@ -16,6 +16,7 @@
 //! | [`bus::event_bus`] | fan-out of events to stdout and ZeroMQ, one thread per sink |
 //! | [`protocol`] | the events and their envelope, as JSON (AD-8) |
 //! | [`health`] | the counters behind the `health` event |
+//! | [`motion`] | the motion analyser: frame differencing → `motion` with a bearing |
 //! | [`ingest`] | the thread that reads the socket and feeds the frame bus |
 //! | [`serve`] | the composition root: wires the above together and runs a session |
 //!
@@ -26,6 +27,7 @@ mod camera;
 mod frame;
 mod health;
 mod ingest;
+mod motion;
 mod protocol;
 mod serve;
 
