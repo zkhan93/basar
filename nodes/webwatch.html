@@ -61,8 +61,8 @@
 <main>
   <section>
     <div class="live"><img id="live" src="/stream" alt="the newest frame, with detections"></div>
-    <div class="caption">Newest frame, with what the analysers found in the last 0.3 s drawn on it.
-      Yellow is motion; other colours are other analysers.</div>
+    <div class="caption">Newest frame. Blue: faces, green: objects — each followed until it
+      disappears, labelled with its track number. Yellow: motion in the last 0.3 s.</div>
   </section>
   <section class="side">
     <h2><span>History</span><span id="count" class="meta"></span></h2>
@@ -94,7 +94,8 @@ function clock(ts) {
 
 function entryItem(entry, fresh) {
   const e = entry.event;
-  const kind = ["motion", "face", "object", "error"].includes(e.type) ? e.type : "other";
+  const kind = e.type === "motion" || e.type === "error" ? e.type
+    : e.label === "face" ? "face" : e.label ? "object" : "other";
   const li = document.createElement("li");
   if (fresh) li.className = "new";
   const pic = entry.thumb
@@ -109,6 +110,12 @@ function entryItem(entry, fresh) {
   if (e.amount !== undefined) detail += ` · changed ${(e.amount * 100).toFixed(1)}%`;
   if (e.type === "error") detail = e.message || "";
   if (e.type === "ready") detail = `camera ${e.camera} · ${(e.resolution || []).join("×")}`;
+  if (e.track !== undefined) {
+    const what = `${e.label} ${e.track}`;
+    detail = e.type === "disappeared"
+      ? `${what} · last ${side(e.azimuth)} · seen ${(e.seen_s ?? 0).toFixed(1)} s`
+      : `${what} · ${side(e.azimuth)} · ${height(e.elevation ?? 0)} · ${Math.round((e.confidence ?? 0) * 100)}%`;
+  }
   body.innerHTML = `
     <div class="what"><span class="tag ${kind}">${esc(e.type)}</span>${esc(entry.note || "")}</div>
     <div class="meta">${esc(detail)}</div>

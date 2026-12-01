@@ -1,4 +1,4 @@
-# Basar on pi-bot: the camera, the motion analyser, the ZeroMQ bridge and the
+# Basar on pi-bot: the camera, motion, faces, objects, the ZeroMQ bridge and the
 # web view. What basar.service runs. Paths are the Pi's install layout
 # (~/basar, by tools/deploy-pi.sh), not the repo's: this file only runs on
 # the Pi.
@@ -27,6 +27,39 @@ nodes:
     restart_policy: on-failure
     max_restarts: 5
 
+  # Faces and objects look only around motion (§3.3), capped by --max-fps,
+  # at low priority, one thread each.
+  # They load ONNX Runtime from the venv's onnxruntime package (AD-13).
+  - id: faces
+    # nice 10: when the Pi is busy, Raneen's audio wins over this model.
+    path: /usr/bin/nice
+    args: >-
+      -n 10 ../bin/basar-faces --max-fps 2 --detect-scale 0.5
+      --camera ../cameras/pi-bot-imx708-wide.json --models ../models
+      --onnxruntime ../.venv/lib/python3.11/site-packages/onnxruntime/capi
+      --threads 1 --look-on-motion
+    inputs:
+      frame: {source: camera/frame, queue_size: 1}
+      motion: motion/event
+    outputs: [event]
+    restart_policy: on-failure
+    max_restarts: 5
+
+  - id: objects
+    # nice 10: when the Pi is busy, Raneen's audio wins over this model.
+    path: /usr/bin/nice
+    args: >-
+      -n 10 ../bin/basar-objects --max-fps 0.5
+      --camera ../cameras/pi-bot-imx708-wide.json --models ../models
+      --onnxruntime ../.venv/lib/python3.11/site-packages/onnxruntime/capi
+      --threads 1 --look-on-motion
+    inputs:
+      frame: {source: camera/frame, queue_size: 1}
+      motion: motion/event
+    outputs: [event]
+    restart_policy: on-failure
+    max_restarts: 5
+
   - id: bridge
     path: ../bin/basar-zmq-bridge
     # Every interface, like Raneen's 5555: facts only, no pixels (AD-2).
@@ -34,6 +67,8 @@ nodes:
     inputs:
       camera: camera/event
       motion: motion/event
+      faces: faces/event
+      objects: objects/event
 
   # The web view: the live frame with detections, recent events with their
   # frames, http://192.168.1.104:8095. Part of the service by the user's
@@ -42,11 +77,13 @@ nodes:
   # Delete this node to run without it.
   - id: webwatch
     path: ../.venv/bin/python
-    args: ../nodes/webwatch.py --host 0.0.0.0 --port 8095
+    args: ../nodes/webwatch.py --host 0.0.0.0 --port 8095 --fps 5
     restart_policy: on-failure
     max_restarts: 5
     inputs:
       frame: {source: camera/frame, queue_size: 1}
       camera: camera/event
       motion: motion/event
+      faces: faces/event
+      objects: objects/event
 

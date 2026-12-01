@@ -5,7 +5,8 @@ including for code that no longer exists — that history is why the current
 shape is the shape. Each entry: the decision, why, what was rejected.
 
 All entries are **proposed** (2026-11-29) until the step that tests them lands.
-AD-11 (2026-11-30) moved Basar onto dora-rs; AD-1, AD-4 and AD-8 carry dated
+AD-11 (2026-11-30) moved Basar onto dora-rs; AD-12 and AD-13 are the Pi
+camera node and the faces and objects nodes; AD-1, AD-4 and AD-8 carry dated
 amendments saying what that changed, below their original text.
 
 ---
@@ -176,6 +177,76 @@ configured). Recording is a consumer that is off by default.
 **Why.** Raneen's AD-23 for the microphone, and a camera is more sensitive
 than a mic. Trust in a robot that watches a room depends on it being obvious
 when it does.
+
+### AD-13 — Faces and objects: two Rust nodes on ONNX Runtime, gated by motion
+
+`basar-faces` runs YuNet (detection + 5 landmarks), a tracker, and SFace
+(fingerprints, when a face appears and every 5 s). `basar-objects` runs
+NanoDet-Plus-m (80 COCO labels) and the same tracker. Both are Rust, load
+ONNX Runtime at startup, look only around motion, and are capped — on
+pi-bot faces at 2 looks a second on a half-size copy (`--detect-scale 0.5`,
+fingerprints still from the full frame), objects at one look every 2 s — at
+`nice 10`.
+
+**Why two nodes.** No common detector finds faces — COCO has *person*, not
+*face* — so faces and objects need different models. Fingerprinting stays
+with face detection because it needs the frame and the landmarks the
+detector just produced; a third process would add memory and a hand-off for
+nothing (dora makes splitting it out a YAML change if it ever moves to the
+laptop's GPU). A person and a face are not duplicates — someone seen from
+behind has no face — and joining them is the robot core's job.
+
+**Why these models** — measured on pi-bot beside Raneen and Basar
+(2026-11-30), median per run, 1 / 2 threads:
+
+| model | job | 1 thread | 2 threads |
+| --- | --- | --- | --- |
+| YuNet 640×384 | faces | 251 ms | 185 ms |
+| YuNet 320×192 | faces, half size | 66 ms | 47 ms |
+| SFace 112×112 | one fingerprint | 595 ms | 340 ms |
+| NanoDet-Plus-m 320 | objects | 509 ms | 314 ms |
+| YOLOX-nano 416 | objects | 716 ms | 467 ms |
+
+NanoDet-Plus beats YOLOX-nano on speed; Ultralytics YOLO was not considered
+(AGPL would bind Basar's code). YuNet, SFace and NanoDet are MIT/Apache-2.0.
+Pre- and post-processing were checked in Python against a real pi-bot frame
+before being written in Rust (two faces with landmarks, two people, two
+monitors as "tv").
+
+**Why load ONNX Runtime from the Python package.** `ort`'s prebuilt static
+library needs GCC 13's C++ runtime (`_M_replace_cold`); the Pi has Debian
+bookworm's GCC 12, so it does not link. The official `onnxruntime` wheel's
+`libonnxruntime.so` is built for old systems and runs on the Pi; `ort`'s
+`load-dynamic` loads it at startup (`--onnxruntime`), with the same speed as
+Python (YuNet 208 ms vs 185 ms, noise). `tools/deploy-pi.sh` installs the
+wheel into `~/basar/.venv`.
+
+**Why gated and capped.** Uncapped, with someone moving, both models took
+about a core each and Raneen rose from 66% to 78% of a core — contention on
+the one thing that must not stutter. Motion gating makes a still room cheap;
+`--max-fps`, `--detect-scale` and `nice` make a busy room safe. Measured on
+pi-bot with someone moving at the desk (2026-12-01), % of one core:
+
+| | uncapped | capped 3/s and 1/s | final: 2/s at half size, 0.5/s |
+| --- | --- | --- | --- |
+| faces | 62% | 58% | 34% |
+| objects | 59% | 52% | 37% |
+| all of Basar | ~2.6 cores | ~2.5 cores | ~1.9 cores |
+| Raneen | 78% | 76% | 72% |
+
+Half-size detection still finds a face at a desk (followed at 74–92%,
+fingerprinted at 65 px); faces under ~20 px at full size are missed.
+
+**Not yet.** Accuracy cases in the conformance suite need photographs with
+known faces and objects and a licence to keep them; until then these nodes
+pass the contract cases and are checked live. Faces at 640×360 through a
+wide lens are small (40–50 px at a desk); if fingerprints prove unreliable,
+a sharper second output from the camera node is the fix.
+
+**Rejected.** One node for everything (two models at two rates; one crash
+would blind both). Three nodes (see above). Python nodes (80–130 MB each,
+always). YOLOX-nano (slower). Running detection on every frame (a Pi 4 core
+is ~2–4 detections a second; it would never keep up, and Raneen would pay).
 
 ### AD-12 — The Pi's camera node runs the Pi's capture tool, in Rust
 

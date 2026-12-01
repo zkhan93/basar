@@ -62,6 +62,18 @@ def motion_line(e: dict, note: str = "") -> str:
     )
 
 
+def track_line(e: dict) -> str:
+    """'appeared  face 3     20° left   8° down   91%' and friends."""
+    kind = e.get("type")
+    what = f"{e.get('label', 'face')} {e.get('track')}"
+    if kind == "fingerprint":
+        return f"fingerprint {what:<14} {e.get('model')}  face {e.get('face_px', 0):.0f} px"
+    where = f"{side(e.get('azimuth', 0)):>10}  {height(e.get('elevation', 0)):>8}"
+    if kind == "disappeared":
+        return f"{kind:<10} {what:<14} {where}   seen {e.get('seen_s', 0):.1f} s"
+    return f"{kind:<10} {what:<14} {where}   {e.get('confidence', 0) * 100:.0f}%"
+
+
 class Health:
     """Turns each node's cumulative counters into rates between its reports."""
 
@@ -85,6 +97,7 @@ class Health:
             node,
             rate,
             f"skipped {e.get('frames_skipped', 0)}",
+            *([f"looked at {e['frames_analysed']}"] if "frames_analysed" in e else []),
             f"latency {lat['p50']:.0f} ms (max {lat['max']:.0f})" if lat else "latency —",
         ]
         return "health     " + "  ·  ".join(parts)
@@ -102,6 +115,12 @@ def main() -> int:
         choices=["every", "changes", "off"],
         default="every",
         help="changes: only when the frame rate or drops change",
+    )
+    p.add_argument(
+        "--tracks",
+        choices=["changes", "all", "off"],
+        default="changes",
+        help="faces and objects: changes = appeared/disappeared; all = also moved and fingerprints",
     )
     p.add_argument("--raw", action="store_true", help="print the JSON as it arrives")
     args = p.parse_args()
@@ -175,6 +194,12 @@ def main() -> int:
                     w, h = e.get("resolution", ["?", "?"])
                     print()
                     out(f"ready      {e.get('node')}  ·  camera {e.get('camera')}  {w}x{h}")
+                elif kind in ("appeared", "moved", "disappeared", "fingerprint"):
+                    if args.tracks == "off" or (
+                        args.tracks == "changes" and kind in ("moved", "fingerprint")
+                    ):
+                        continue
+                    out(track_line(e))
                 elif kind == "error":
                     out(f"ERROR      {e.get('node')}: {e.get('message')}")
                 elif kind == "bye":

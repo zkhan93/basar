@@ -9,6 +9,8 @@ use crate::event::Health;
 pub struct Stats {
     frames_received: u64,
     frames_skipped: u64,
+    /// Counted only by analysers that look at some frames, not all.
+    frames_analysed: Option<u64>,
     /// The last `seq` seen, to count gaps between frames.
     last_seq: Option<u64>,
     /// Capture → event, ms, since the last report.
@@ -27,6 +29,11 @@ impl Stats {
         self.last_seq = Some(seq);
     }
 
+    /// A gated analyser looked at a frame (see `gate.rs`).
+    pub fn analysed(&mut self) {
+        *self.frames_analysed.get_or_insert(0) += 1;
+    }
+
     /// An event about the frame captured at `captured_ns` was just published.
     /// Measured on the camera's clock (AD-5): camera and analyser share a
     /// host, so "now" on CLOCK_MONOTONIC is comparable with the stamp.
@@ -43,6 +50,7 @@ impl Stats {
         Health {
             frames_received: self.frames_received,
             frames_skipped: self.frames_skipped,
+            frames_analysed: self.frames_analysed,
             latency_ms: lat.last().map(|max| (lat[lat.len() / 2], *max)),
         }
     }

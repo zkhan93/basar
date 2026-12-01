@@ -4,3 +4,5 @@ __pycache__/
 .venv/
 # dora writes each run's logs next to the dataflow
 out/
+# tools/fetch-models.sh downloads these; too big for git
+models/

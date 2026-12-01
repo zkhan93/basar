@@ -15,7 +15,7 @@
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 IMAGE="${IMAGE:-raneen-dev}"
-BINS="basar-camera-libcamera basar-motion basar-zmq-bridge"
+BINS="basar-camera-libcamera basar-motion basar-faces basar-objects basar-zmq-bridge"
 
 if [ "${1:-}" = "--pi" ]; then
   # Cross-compiled on this machine: the Pi has no Rust toolchain, and a

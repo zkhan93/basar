@@ -48,7 +48,8 @@ BOX_FRESH_NS = 300_000_000  # a box is drawn on the live view for 0.3 s
 # This node's own frame input is queue_size 1 too, so it may have skipped the
 # very frame an event names; the nearest one within this is shown instead.
 NEAREST_NS = 150_000_000
-COLOURS = {"motion": (255, 196, 0), "face": (80, 200, 255), "object": (120, 255, 120)}
+MOTION, FACE, OBJECT = (255, 196, 0), (80, 200, 255), (120, 255, 120)
+TRACK_EVENTS = {"appeared", "moved"}  # a live track's latest box, kept until it disappears
 
 
 # ── the pure parts ────────────────────────────────────────────────────────
@@ -67,8 +68,8 @@ class Policy:
     def keep(self, e: dict) -> str | None:
         """A note for the history entry if `e` should be kept, else None."""
         kind = e.get("type")
-        if kind == "health":
-            return None
+        if kind in ("health", "moved", "fingerprint"):
+            return None  # health is the status bar; moved is the live view
         if kind != "motion":
             return ""
         self.last_motion_ns = time.monotonic_ns()
@@ -117,11 +118,14 @@ def draw(
         if not box:
             continue
         x0, y0, x1, y1 = box[0] * W, box[1] * H, box[2] * W, box[3] * H
-        colour = COLOURS.get(e.get("type"), (255, 80, 80))
+        colour = colour_of(e)
         pen.rectangle([x0, y0, x1 - 1, y1 - 1], outline=colour, width=max(2, round(2 * scale)))
         if not labels:
             continue
-        label = f"{e.get('label') or e.get('type')} {side(float(e.get('azimuth', 0)))}"
+        name = e.get("label") or e.get("type")
+        if "track" in e:
+            name = f"{name} {e['track']}"
+        label = f"{name} {side(float(e.get('azimuth', 0)))}"
         ty = y0 - 12 if y0 >= 12 else y1 + 2
         pen.rectangle([x0, ty, x0 + 6 * len(label) + 4, ty + 11], fill=(0, 0, 0))
         pen.text((x0 + 2, ty), label, fill=colour)
@@ -135,6 +139,12 @@ def nearest(frames, captured_ns: int | None, within_ns: int = NEAREST_NS):
     ns, image = min(frames, key=lambda f: abs(f[0] - captured_ns))
     offset = ns - captured_ns
     return (image, offset) if abs(offset) <= within_ns else None
+
+
+def colour_of(e: dict) -> tuple[int, int, int]:
+    if e.get("type") == "motion":
+        return MOTION
+    return FACE if e.get("label") == "face" else OBJECT
 
 
 def jpeg(img: Image.Image, quality: int = 75) -> bytes:
@@ -151,7 +161,8 @@ class Watch:
         self.lock = threading.Condition()
         self.frame: tuple[int, int, np.ndarray] | None = None  # seq, captured_ns, image
         self.recent: deque[tuple[int, np.ndarray]] = deque(maxlen=RECENT_FRAMES)
-        self.boxes: list[dict] = []  # events with a box, for the live view
+        self.boxes: list[dict] = []  # the latest motion box per node, for the live view
+        self.tracks: dict[tuple, dict] = {}  # (node, track) → its latest appeared/moved
         self.history: deque[dict] = deque(maxlen=history)
         self.thumbs: dict[int, bytes] = {}
         self.health: dict[str, dict] = {}
@@ -175,7 +186,12 @@ class Watch:
                 self.health[e.get("node", "?")] = e
                 self.broadcast({"kind": "health", "event": e})
                 return
-            if "box" in e:
+            kind = e.get("type")
+            if kind in TRACK_EVENTS:
+                self.tracks[(e.get("node"), e.get("track"))] = e
+            elif kind == "disappeared":
+                self.tracks.pop((e.get("node"), e.get("track")), None)
+            elif kind == "motion":
                 self.boxes = [b for b in self.boxes if b.get("node") != e.get("node")] + [e]
             note = self.policy.keep(e)
             if note is not None:
@@ -219,6 +235,7 @@ class Watch:
             if self.live_cache and self.live_cache[0] == seq:
                 return self.live_cache
             boxes = [b for b in self.boxes if abs(ns - b.get("captured_ns", 0)) < BOX_FRESH_NS]
+            boxes += list(self.tracks.values())  # tracks stay drawn until they disappear
         data = jpeg(draw(image, boxes))
         with self.lock:
             self.live_cache = (seq, data)

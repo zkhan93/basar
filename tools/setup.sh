@@ -12,7 +12,7 @@ set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 DORA=1.1.0
 uv venv -q --allow-existing -p 3.12 "$REPO/.venv"
-uv pip install -q -p "$REPO/.venv/bin/python" "dora-rs==$DORA" pyarrow numpy pillow pyzmq pyyaml pytest
+uv pip install -q -p "$REPO/.venv/bin/python" "dora-rs==$DORA" pyarrow numpy pillow onnxruntime==1.32.0 pyzmq pyyaml pytest
 echo "ready: $REPO/.venv ($("$REPO/.venv/bin/python" -c 'import dora, sys; print("dora-rs", sys.version.split()[0])'))"
 if command -v dora >/dev/null; then
   dora --version | grep -q "$DORA" || echo "warning: the dora CLI is $(dora --version), not $DORA"

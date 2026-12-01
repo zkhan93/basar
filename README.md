@@ -9,9 +9,10 @@ events, for whoever is listening. It is built as nodes in a
 whose hearing is [Raneen](https://github.com/zkhan93/respeaker-openai-assistant);
 the two are separate projects that meet only on the wire.
 
-**Status:** the contract, its test suite, a synthetic camera node, a Rust
-motion analyser that reports motion with its bearing, and a ZeroMQ bridge —
-all as a dora dataflow. Faces are next.
+**Status:** running on pi-bot as a dora dataflow — the Pi camera, motion,
+faces (followed and fingerprinted) and the 80 COCO objects (followed), a
+ZeroMQ bridge and a web view, each with a bearing in the robot's frame.
+Crops of new faces and descriptions on demand are next.
 
 **Start with [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md)** — a guided tour with diagrams. Then:
 

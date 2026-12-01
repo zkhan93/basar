@@ -114,8 +114,8 @@ Every event has:
 | `camera` | `camera.json`'s `id` |
 | `ts` | wall-clock seconds (float), when it was published — for humans and logs |
 
-Events **about a frame** (`motion`, later `face`, `object`) also have
-`captured_ns`: the capture time of the frame the fact was computed from.
+Events **about a frame** (`motion`, `appeared`, `moved`, `fingerprint`) also
+have `captured_ns`: the capture time of the frame the fact was computed from.
 
 ### 3.2 Events in version 2
 
@@ -123,7 +123,11 @@ Events **about a frame** (`motion`, later `face`, `object`) also have
 | --- | --- | --- |
 | `ready` | once, when the node has read its configuration | `protocol: 2`, `resolution: [w, h]` |
 | `motion` | an analysed frame differs from the previous analysed one | `captured_ns`, `box`, `azimuth`, `elevation`, `amount` |
-| `health` | every 2 s, and once just before `bye` | `frames_received`, `frames_skipped`, `latency_ms: {p50, max}` (capture → event, over the period; `null` if no event) |
+| `appeared` | a track has been seen often enough to be real (AD-7) | `captured_ns`, `track`, `label`, `confidence`, `box`, `azimuth`, `elevation` |
+| `moved` | a live track's bearing changed by 2° or more since it was last reported, or 2 s have passed | the same keys as `appeared` |
+| `disappeared` | a track has not been seen for its timeout | `track`, `label`, `box`, `azimuth`, `elevation` (where it was last), `seen_s` |
+| `fingerprint` | the faces node embedded a face: when its track appears, then every 5 s | `captured_ns`, `track`, `model`, `vector` (unit length), `face_px` |
+| `health` | every 2 s, and once just before `bye` | `frames_received`, `frames_skipped`, `latency_ms: {p50, max}` (capture → event, over the period; `null` if no event); analysers that look only sometimes add `frames_analysed` |
 | `error` | anything wrong | `message` |
 | `bye` | last event before a clean exit | — |
 
@@ -132,6 +136,15 @@ Events **about a frame** (`motion`, later `face`, `object`) also have
 - `azimuth`, `elevation`: degrees, of the **centre of `box`**, in the robot's
   frame (§5.2). Rounded to 0.1.
 - `amount`: the fraction of the image that changed, 0–1.
+- `track`: an integer, unique per node for the node's lifetime — `(node,
+  track)` names one thing. `label`: `"face"` from the faces node; one of the
+  80 COCO names (`"person"`, `"cup"`, `"tv"` …) from the objects node.
+  `confidence`: the detector's score, 0–1.
+- `vector`: the face's fingerprint — numbers whose cosine similarity with
+  another face's says whether it is the same person (above ~0.36 for SFace,
+  the model named in `model`). Basar never names anyone: remembering and
+  naming people is the robot core's job (AD-2). `face_px`: the face's width
+  in pixels — below ~40, a fingerprint is a guess.
 - `frames_received`: frames this node got, from its start. `frames_skipped`:
   the sum of `seq` gaps it saw — frames the camera dropped plus frames dora
   dropped while this node was busy.
@@ -141,12 +154,23 @@ A node ends cleanly when dora stops it or all its inputs close: final
 `camera.json`, a bad flag) is an `error` and **exit 2**; a bad frame is an
 `error` and **exit 1**.
 
-### 3.3 Planned (step 4, not in conformance yet)
+### 3.3 Looking only when something moves
 
-`face` and `object` with `box`, `azimuth`, `elevation`, `confidence`, and a
-`track` id once settled (AD-7); a face fingerprint for the robot core to
-remember people by. Crops of what was found travel as their own messages,
-never as a stream (AD-2).
+The faces and objects nodes may take the motion node's `event` output as a
+`motion` input. With it, they analyse a frame only while motion was seen in
+the last 2 s, once a second while they have live tracks, and every 5 s
+regardless — so a still, empty room costs almost nothing, and a person
+sitting still is still followed. Without it, they analyse whenever they are
+free. Track timeouts count only time spent looking: a track is not lost
+because nobody looked.
+
+### 3.4 Planned
+
+Crops of new faces as their own output (JPEG, per track, never a stream —
+AD-2), for an enrolment view. Detection-accuracy conformance cases, which
+need photographs with known faces and objects and a licence to keep them in
+the repo; until then the faces and objects nodes are held to the contract
+cases, and checked live.
 
 ---
 

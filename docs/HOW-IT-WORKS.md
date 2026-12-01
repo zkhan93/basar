@@ -299,37 +299,40 @@ Three choices worth knowing:
 
 ---
 
-## 9. Adding analysers, and their dependencies *(planned)*
+## 9. Faces and objects
 
-An analyser that needs another's result says so in the dataflow: its input
-is the other node's output. That is the whole dependency mechanism — an
-edge in YAML, checked by dora when the dataflow starts, never a call in
-code. This is where faces and objects go:
+Two model nodes, chosen by measuring on the Pi (AD-13). Their dependencies
+are edges in the dataflow — `motion/event` into both — never calls in code:
 
 ```mermaid
 flowchart LR
-    CAM["camera"] -- "frame (newest)" --> MOT["motion<br/><i>Rust</i>"]
-    CAM -- "frame (newest)" --> FACE["faces<br/><i>small detector, a few/s</i>"]
-    CAM -- "frame (newest)" --> OBJ["objects<br/><i>a few/s</i>"]
-    FACE -- "face: box, bearing,<br/>crop" --> FID["face fingerprint<br/><i>Python model</i>"]
-    OBJ -- "object appeared" --> DESC["describe<br/><i>a small VLM,<br/>on the laptop if needed</i>"]
-    MOT --> BR["bridge"]
-    FACE --> BR
-    FID --> BR
-    OBJ --> BR
-    DESC --> BR
-    BR --> BRAIN["robot core<br/><i>remembers people</i>"]
+    CAM["camera"] -- "frame (newest)" --> MOT["motion<br/><i>every frame</i>"]
+    CAM -- "frame (newest)" --> FACE["<b>faces</b><br/>YuNet → track → SFace<br/><i>≤ 3/s</i>"]
+    CAM -- "frame (newest)" --> OBJ["<b>objects</b><br/>NanoDet-Plus → track<br/><i>≤ 1/s</i>"]
+    MOT -- "motion: when to look" --> FACE
+    MOT -- "motion: when to look" --> OBJ
+    FACE -- "appeared · moved · disappeared<br/>fingerprint" --> BR["bridge, web view"]
+    OBJ -- "appeared · moved · disappeared" --> BR
+    BR --> BRAIN["robot core<br/><i>remembers people (planned)</i>"]
 ```
 
-- **Each box is its own process.** A model that crashes takes down its own
-  node, dora restarts it, and motion carries on.
-- **Every link from a camera keeps only the newest frame**; links between
-  analysers (faces → fingerprints) use small queues that drop the oldest,
-  so a slow fingerprint model can never back up the face detector.
-- **Facts carry `captured_ns`**, so a node that combines two inputs can match
-  them by the frame they came from.
-- **Heavy models can live elsewhere**: a node can be placed on the laptop
-  with its GPU, and the dataflow does not change shape.
+- **Detect, then follow.** A detector says "a face here, in this frame". The
+  tracker turns that into *face 3 appeared at 20° left*, *moved*, *gone*: a
+  thing is announced only after 3 sightings (no one-frame ghosts), re-reported
+  when it turns 2° or every 2 s, and lost after 1.5 s unseen (AD-7).
+- **Fingerprints, not names.** The faces node computes a 128-number
+  fingerprint when a face appears and every 5 s after. Two fingerprints of the
+  same person are close (cosine similarity above ~0.36). Who that person *is*
+  is the robot core's to remember, not Basar's.
+- **Look only when it matters.** Each model costs 0.25–0.6 s a frame on a
+  Pi 4 core, so both look only after motion, once a second while following
+  something, and every 5 s regardless — at most 3 (faces) and 1 (objects)
+  times a second, at low priority, so Raneen's audio always wins.
+- **Two nodes, not one or three.** No common detector finds faces (COCO has
+  *person*, not *face*), so faces and objects are separate models. Face ID
+  lives with face detection because it needs that frame's landmarks; a
+  separate node would add a process and a hand-off for nothing. A person and
+  their face are not duplicates — someone seen from behind has no face.
 
 ---
 
@@ -480,6 +483,8 @@ subscriber has finished connecting, so a watcher started late misses
 | change how frames are checked | `crates/basar/src/frame.rs` |
 | change pixel → bearing | `camera.rs` **and** `protocol/bearing.py`, together |
 | change how motion is found | `crates/basar/src/motion.rs` (the double's copy is `protocol/doubles/motion.py`) |
+| change face / object detection | `crates/basar/src/models.rs`, `bin/basar-faces.rs`, `bin/basar-objects.rs`, `bin/analyser.rs` (the shared loop) |
+| change how things are followed | `crates/basar/src/track.rs`; when model nodes look: `gate.rs` |
 | add an analyser | a new node — `crates/basar/src/bin/` or `nodes/` — and its edges in a dataflow |
 | test an analyser | `protocol/run-suite.sh <analyser>` |
 | see what a running dataflow sees | http://127.0.0.1:8095 — `nodes/webwatch.py` (+ `webwatch.html`) |

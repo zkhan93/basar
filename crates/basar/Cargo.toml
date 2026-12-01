@@ -4,6 +4,8 @@ version = "0.2.0"
 edition = "2021"
 description = "Basar's Rust nodes for dora-rs: frames in, facts out"
 license = "MIT"
+# src/bin/analyser.rs is a shared module, not a binary of its own.
+autobins = false
 
 # One library — the ideas (camera, frames, motion, events, health) — and one
 # binary per dora node. The library knows nothing of dora, so it is tested
@@ -21,6 +23,14 @@ name = "basar-camera-libcamera"
 path = "src/bin/basar-camera-libcamera.rs"
 
 [[bin]]
+name = "basar-faces"
+path = "src/bin/basar-faces.rs"
+
+[[bin]]
+name = "basar-objects"
+path = "src/bin/basar-objects.rs"
+
+[[bin]]
 name = "basar-zmq-bridge"
 path = "src/bin/basar-zmq-bridge.rs"
 
@@ -33,6 +43,10 @@ serde_json = "1"
 # The bridge's PUB socket (§4). The same crate and version as Raneen's core,
 # so both publish the same way and build the same way.
 zmq = "0.10.0"
+# ONNX Runtime for the face and object models. `load-dynamic`: the library is
+# loaded at startup from the onnxruntime Python package's copy, not linked —
+# the prebuilt static one needs a newer C++ runtime than the Pi has (AD-13).
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-31"] }
 # clock_gettime(CLOCK_MONOTONIC): latency is measured on the camera's clock (AD-5).
 libc = "0.2"
 

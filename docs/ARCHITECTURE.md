@@ -31,8 +31,9 @@ CAMERA NODE — owns the device and the platform
         ▼
 ANALYSER NODES — own turning pixels into facts, one node each
   basar-motion (Rust)            what changed, and in which direction
-  faces → face fingerprints       (step 4; Python where the model needs it)
-  objects → descriptions          (later; heavy ones on the laptop GPU)
+  basar-faces (Rust + ONNX)      faces followed over time, fingerprinted (AD-13)
+  basar-objects (Rust + ONNX)    80 COCO objects followed over time (AD-13)
+  descriptions                    (later; heavy ones on the laptop GPU)
   camera.json: what the pixels mean in the world (AD-6)
 
         │ event: one JSON object per message, one envelope (AD-8)
@@ -244,11 +245,14 @@ Each step ends with something that runs, the way Raneen's direction work did.
    analysers pass all 12 cases (worst bearing 1.2° off, ~7 ms capture →
    event), including `newest-wins`, which proves dora keeps only the newest
    frame for a slow analyser.
-4. **Faces, then objects.** A face node (a small detector such as YuNet),
-   crops, a face-fingerprint node for the robot core to remember people by,
-   then objects; each a node with its edges in the dataflow, each measured
-   on the Pi. Mirage-style description models on demand, on the laptop if
-   the Pi is too slow.
+4. **Faces and objects.** *Done 2026-12-01* (AD-13) — `basar-faces` (YuNet
+   → tracker → SFace fingerprints) and `basar-objects` (NanoDet-Plus, 80
+   COCO labels → tracker), Rust on ONNX Runtime, gated by motion and capped
+   at 3 and 1 looks a second; `appeared` / `moved` / `disappeared` /
+   `fingerprint` events; the web view draws every live track. Both pass the
+   contract cases; accuracy is checked live until there are fixture photos.
+   Still to come: crops of new faces, and Mirage-style descriptions on
+   demand (on the laptop if the Pi is too slow).
 5. **Pi camera node.** *Done 2026-11-30* — `basar-camera-libcamera` (AD-12):
    `libcamera-vid` I420 → RGB24 → `frame`, cross-built for the Pi
    (`tools/build-nodes.sh --pi`), installed by `tools/deploy-pi.sh` as

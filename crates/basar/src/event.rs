@@ -21,6 +21,25 @@ pub enum Event {
         elevation: f64,
         amount: f64,
     },
+    /// A track became real, or is worth reporting again (§3.2).
+    Appeared(Sighting),
+    Moved(Sighting),
+    Disappeared {
+        track: u64,
+        label: String,
+        bbox: [f64; 4],
+        azimuth: f64,
+        elevation: f64,
+        seen_s: f64,
+    },
+    /// A face's fingerprint (unit length).
+    Fingerprint {
+        captured_ns: u64,
+        track: u64,
+        model: String,
+        vector: Vec<f32>,
+        face_px: f64,
+    },
     Health(Health),
     Error {
         message: String,
@@ -28,11 +47,27 @@ pub enum Event {
     Bye,
 }
 
+/// A track at one moment: what `appeared` and `moved` carry. `bbox` is 0–1
+/// of the image, like motion's.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sighting {
+    pub captured_ns: u64,
+    pub track: u64,
+    pub label: String,
+    pub confidence: f32,
+    pub bbox: [f64; 4],
+    pub azimuth: f64,
+    pub elevation: f64,
+}
+
 /// The `health` event's body (§3.2); counters are since the node started.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Health {
     pub frames_received: u64,
     pub frames_skipped: u64,
+    /// Frames a gated analyser actually looked at; `None` for analysers that
+    /// look at every frame they get.
+    pub frames_analysed: Option<u64>,
     /// Capture → event latency over the period: (p50, max) in ms, or `None`
     /// when no event about a frame was published in it.
     pub latency_ms: Option<(f64, f64)>,
@@ -68,16 +103,50 @@ impl Event {
                     "amount": round4(*amount),
                 }),
             ),
-            Event::Health(h) => (
-                "health",
+            Event::Appeared(s) => ("appeared", sighting(s)),
+            Event::Moved(s) => ("moved", sighting(s)),
+            Event::Disappeared {
+                track,
+                label,
+                bbox,
+                azimuth,
+                elevation,
+                seen_s,
+            } => (
+                "disappeared",
                 json!({
+                    "track": track, "label": label, "box": bbox.map(round4),
+                    "azimuth": round1(*azimuth), "elevation": round1(*elevation),
+                    "seen_s": round1(*seen_s),
+                }),
+            ),
+            Event::Fingerprint {
+                captured_ns,
+                track,
+                model,
+                vector,
+                face_px,
+            } => (
+                "fingerprint",
+                json!({
+                    "captured_ns": captured_ns, "track": track, "model": model,
+                    "vector": vector.iter().map(|v| round4(*v as f64)).collect::<Vec<_>>(),
+                    "face_px": round1(*face_px),
+                }),
+            ),
+            Event::Health(h) => {
+                let mut body = json!({
                     "frames_received": h.frames_received,
                     "frames_skipped": h.frames_skipped,
                     "latency_ms": h.latency_ms.map(|(p50, max)| json!({
                         "p50": round1(p50), "max": round1(max)
                     })),
-                }),
-            ),
+                });
+                if let Some(n) = h.frames_analysed {
+                    body["frames_analysed"] = json!(n);
+                }
+                ("health", body)
+            }
             Event::Error { message } => ("error", json!({ "message": message })),
             Event::Bye => ("bye", json!({})),
         };
@@ -93,6 +162,14 @@ impl Event {
         map.insert("ts".into(), Value::from((ts * 1000.0).round() / 1000.0));
         body.to_string()
     }
+}
+
+fn sighting(s: &Sighting) -> Value {
+    json!({
+        "captured_ns": s.captured_ns, "track": s.track, "label": s.label,
+        "confidence": round4(s.confidence as f64), "box": s.bbox.map(round4),
+        "azimuth": round1(s.azimuth), "elevation": round1(s.elevation),
+    })
 }
 
 fn round1(x: f64) -> f64 {
@@ -162,6 +239,7 @@ mod tests {
         let h = Event::Health(Health {
             frames_received: 3,
             frames_skipped: 1,
+            frames_analysed: None,
             latency_ms: None,
         });
         let v: Value = serde_json::from_str(&h.encode(&from())).unwrap();
@@ -170,5 +248,29 @@ mod tests {
             (Some("health"), Some(1))
         );
         assert!(v["latency_ms"].is_null());
+        assert!(v.get("frames_analysed").is_none());
+    }
+
+    #[test]
+    fn a_sighting_carries_track_label_and_bearing() {
+        let e = Event::Appeared(Sighting {
+            captured_ns: 9,
+            track: 3,
+            label: "face".into(),
+            confidence: 0.91234,
+            bbox: [0.1, 0.2, 0.3, 0.4],
+            azimuth: 12.34,
+            elevation: -1.06,
+        });
+        let v: Value = serde_json::from_str(&e.encode(&from())).unwrap();
+        assert_eq!(
+            (v["type"].as_str(), v["track"].as_u64()),
+            (Some("appeared"), Some(3))
+        );
+        assert_eq!(
+            (v["label"].as_str(), v["confidence"].as_f64()),
+            (Some("face"), Some(0.9123))
+        );
+        assert_eq!(v["azimuth"].as_f64(), Some(12.3));
     }
 }

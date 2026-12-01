@@ -18,6 +18,7 @@ only `cameras/pi-bot-imx708-wide.json` and the camera's settings in
 | Capture settings | `--autofocus-mode continuous --rotation 180` (the module sits upside down on the desk; change when mounted on the robot) |
 | Intrinsics | fx = fy = 259 px from the datasheet FOV — **not measured**, and a wide lens has strong barrel distortion that protocol 2 ignores: bearings are good near the centre, worse at the edges until step 6 calibrates it |
 | Running | camera 15 fps, motion on every frame, ~10–17 ms read to event (a smaller frame than before) |
+| Cost with faces and objects (2026-12-01) | someone moving at the desk, nobody on the web view: faces 34%, objects 37%, dora 38%, camera node 31%, `libcamera-vid` 16%, web view 18%, motion 11% — all of Basar ~1.9 of 4 cores and ~530 MB; Raneen 72%. A browser on the web view adds ~20–30%. Settings in `dataflows/pi-bot.yml`; why in AD-13 |
 | Cost, web view in the service (2026-11-30) | nobody watching: web view 11% of one core and 139 MB, all of Basar ~83% and 267 MB; a browser open: web view ~30%, Basar ~105%. Raneen 66–68% throughout. The web view is the one Python node and the biggest memory cost — remove it from `pi-bot.yml` if the Pi needs the room |
 
 ## Before: Camera Module v1 on pi-bot (2026-11-29)
