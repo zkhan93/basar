@@ -2,14 +2,16 @@
 
 **Sight for a robot. Frames in, facts out.**
 
-Basar (بصر, "sight") is a camera core: it looks, and reports what it sees —
-*a person appeared at 40°, track 7*, *something moved on the left* — as
-events on a bus, for whoever is listening. It is the vision half of a robot
+Basar (بصر, "sight") is a robot's vision: it looks, and reports what it sees
+— *a person appeared at 40°, track 7*, *something moved on the left* — as
+events, for whoever is listening. It is built as nodes in a
+[dora-rs](https://github.com/dora-rs/dora) dataflow (AD-11). It is the vision half of a robot
 whose hearing is [Raneen](https://github.com/zkhan93/respeaker-openai-assistant);
 the two are separate projects that meet only on the wire.
 
-**Status:** the contract, its test suite, and a Rust core that carries frames
-end to end and reports motion with its bearing. A person detector is next.
+**Status:** the contract, its test suite, a synthetic camera node, a Rust
+motion analyser that reports motion with its bearing, and a ZeroMQ bridge —
+all as a dora dataflow. Faces are next.
 
 **Start with [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md)** — a guided tour with diagrams. Then:
 
@@ -17,36 +19,38 @@ end to end and reports motion with its bearing. A person detector is next.
   camera-as-data file, and the build order
 - [docs/DECISIONS.md](docs/DECISIONS.md) — why each boundary is where it is
 - [docs/HARDWARE.md](docs/HARDWARE.md) — what it runs on today, measured
-- [protocol/README.md](protocol/README.md) — the wire contract; `./protocol/run-suite.sh`
-  checks a core against it
+- [protocol/README.md](protocol/README.md) — the contract: what a frame and an
+  event are; `./protocol/run-suite.sh` checks an analyser against it
 
 ## Try it
 
 ```bash
-tools/build-core.sh               # build the Rust core (Docker; or cargo build --release)
-python3 tools/play-scene.py       # a stand-in camera shell, looping a test scene
-python3 tools/basar-watch.py      # in another terminal: what the core reports
-./protocol/run-suite.sh           # the conformance suite
+tools/setup.sh                            # once: .venv with dora's Python side (needs the dora CLI on PATH)
+tools/build-nodes.sh                      # build the Rust nodes (Docker; or cargo build --release)
+dora run dataflows/play.yml               # a test scene, the motion analyser, the ZeroMQ bridge
+.venv/bin/python tools/basar-watch.py     # in another terminal: what Basar reports
+./protocol/run-suite.sh                   # the conformance suite
 ```
 
 ## The idea in three lines
 
-1. **The core never opens a camera.** A small per-platform *shell* owns the
-   device and streams RGB frames, stamped with their capture time, over a
-   local socket. Swap the camera, the platform or a test video — the core
-   does not change.
-2. **The core reports facts, not pixels**, and never decides what to do about
+1. **One node owns the camera.** A per-platform *camera node* sends RGB
+   frames stamped with their capture time; every analyser takes them from
+   it, and only ever the newest. Swap the camera, the platform or a test
+   scene — the analysers do not change.
+2. **Basar reports facts, not pixels**, and never decides what to do about
    them. The robot, a display, or a process that joins "a person at 40°" with
    Raneen's "a voice from 38°" decide that.
 3. **What the hardware is, is data.** Resolution, lens and where the camera is
    mounted live in a `camera.json`, so bearings come out in the robot's frame.
 
-## Layout (planned)
+## Layout
 
 ```
-protocol/   the wire contract, fixtures with known answers, the conformance harness
-crates/     basar-core — Rust, no device code, no async runtime
-shells/     per-platform camera owners (the Pi first)
+dataflows/  dora dataflows: which nodes run, and how they are wired
+crates/     basar — the Rust nodes (basar-motion, basar-zmq-bridge) and their library
+nodes/      Python nodes: scene.py (a synthetic camera); camera and model nodes to come
+protocol/   the contract, fixtures with known answers, the conformance harness
 cameras/    camera.json files, with how each was measured
 tools/      things a person runs and reads
 docs/       architecture, decisions, what we learned

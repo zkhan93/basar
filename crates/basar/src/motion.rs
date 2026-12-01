@@ -1,5 +1,5 @@
 //! The motion analyser: "something changed over there" (protocol/README.md
-//! §4.2, build order step 3).
+//! §3.2, build order step 3). The `basar-motion` node is this plus a loop.
 //!
 //! No model. Each analysed frame is compared with the *previous analysed*
 //! frame, on a coarse grid; the changed samples' bounding box becomes a
@@ -7,26 +7,17 @@
 //! on every frame on a Pi, and it is the first end-to-end proof of the
 //! geometry: pixels in, a direction in the robot's frame out.
 //!
-//! It is a frame-bus reader like any other analyser will be: it takes the
-//! newest frame when it is free and skips the rest (AD-4). So "previous" is
-//! the previous frame *it saw*, which may be several frames back when it is
-//! slow — a bigger box, never a stale one.
+//! Its frame input is `queue_size: 1` like every analyser's: it gets the
+//! newest frame when it is free and dora drops the rest (AD-4). So
+//! "previous" is the previous frame *it saw*, which may be several frames
+//! back when it is slow — a bigger box, never a stale one.
 //!
-//! The pieces are kept apart so the detection is testable without threads:
-//! [`Grid::sample`] and [`Grid::compare`] are pure; [`run`] is the loop.
+//! Pure, so the detection is tested without a dataflow: [`Grid::sample`] and
+//! [`Grid::compare`] do the work, [`Motion`] remembers the previous frame.
 
-use std::sync::Arc;
-use std::time::Duration;
-
-use crate::bus::event_bus::EventBus;
-use crate::bus::frame_bus::{Cursor, Next};
 use crate::camera::Camera;
+use crate::event::Event;
 use crate::frame::Frame;
-use crate::health::Stats;
-use crate::protocol::Event;
-
-/// The name in `ready.analysers` and `health.frames_analysed`.
-pub const NAME: &str = "motion";
 
 /// Every 8th pixel each way: 80×60 = 4,800 samples at 640×480. Finer finds
 /// smaller things and costs more; at 8 a person across the room is still
@@ -41,9 +32,6 @@ const THRESHOLD: u8 = 40;
 /// Fewer changed samples than this is noise (a flicker, a compression
 /// artefact), not motion.
 const MIN_CHANGED: usize = 3;
-/// How long to wait for a frame before looking again; only bounds how late
-/// the thread notices the bus closing.
-const POLL: Duration = Duration::from_millis(200);
 
 /// Where the samples are, for one resolution.
 pub struct Grid {
@@ -92,7 +80,7 @@ impl Grid {
         );
         let mut out = Vec::with_capacity(self.cols * self.rows);
         for r in 0..self.rows {
-            let row = (r * STEP + STEP / 2) * frame.stride;
+            let row = (r * STEP + STEP / 2) * self.width * 3;
             for c in 0..self.cols {
                 let i = row + (c * STEP + STEP / 2) * 3;
                 out.push([frame.pixels[i], frame.pixels[i + 1], frame.pixels[i + 2]]);
@@ -138,24 +126,30 @@ pub fn event(camera: &Camera, captured_ns: u64, c: &Change) -> Event {
     }
 }
 
-/// The analyser thread: until the frame bus closes, take the newest frame,
-/// compare, publish. Returns when the bus is closed (end of session).
-pub fn run(mut frames: Cursor, camera: &Camera, events: &EventBus, stats: &Arc<Stats>) {
-    let grid = Grid::new(camera.width, camera.height);
-    let mut before: Option<Samples> = None;
-    loop {
-        let frame = match frames.next(POLL) {
-            Next::Frame(frame, _skipped) => frame,
-            Next::Timeout => continue,
-            Next::Closed => return,
-        };
-        let after = grid.sample(&frame);
-        stats.analysed(NAME);
-        if let Some(change) = before.as_ref().and_then(|b| grid.compare(b, &after)) {
-            events.publish(event(camera, frame.captured_ns, &change));
-            stats.latency(frame.captured_ns);
+/// The analyser's state between frames: the grid, and the last frame seen.
+pub struct Motion {
+    grid: Grid,
+    before: Option<Samples>,
+}
+
+impl Motion {
+    pub fn new(camera: &Camera) -> Motion {
+        Motion {
+            grid: Grid::new(camera.width, camera.height),
+            before: None,
         }
-        before = Some(after);
+    }
+
+    /// What changed since the previous frame this analyser saw. The first
+    /// frame only sets the baseline.
+    pub fn next(&mut self, frame: &Frame) -> Option<Change> {
+        let after = self.grid.sample(frame);
+        let change = self
+            .before
+            .as_ref()
+            .and_then(|b| self.grid.compare(b, &after));
+        self.before = Some(after);
+        change
     }
 }
 
@@ -169,8 +163,8 @@ mod tests {
     /// Same R+G+B as GREY: invisible to a brightness detector.
     const RED: [u8; 3] = [200, 50, 50];
 
-    /// A grey frame with an optional coloured square at (x, y), side `s`.
-    fn frame(square: Option<(usize, usize, usize)>) -> Frame {
+    /// A grey image with an optional coloured square at (x, y), side `s`.
+    fn image(square: Option<(usize, usize, usize)>) -> Vec<u8> {
         let (w, h) = (W as usize, H as usize);
         let mut pixels = GREY.repeat(w * h);
         if let Some((x, y, s)) = square {
@@ -181,36 +175,43 @@ mod tests {
                 }
             }
         }
+        pixels
+    }
+
+    fn frame(pixels: &[u8]) -> Frame<'_> {
         Frame {
             seq: 0,
             captured_ns: 0,
             width: W,
             height: H,
-            stride: w * 3,
             pixels,
         }
     }
 
-    fn change(a: &Frame, b: &Frame) -> Option<Change> {
+    fn change(
+        a: Option<(usize, usize, usize)>,
+        b: Option<(usize, usize, usize)>,
+    ) -> Option<Change> {
+        let (a, b) = (image(a), image(b));
         let g = Grid::new(W, H);
-        g.compare(&g.sample(a), &g.sample(b))
+        g.compare(&g.sample(&frame(&a)), &g.sample(&frame(&b)))
     }
 
     #[test]
     fn the_grid_is_80_by_60_at_640x480() {
         let g = Grid::new(W, H);
         assert_eq!((g.cols, g.rows), (80, 60));
-        assert_eq!(g.sample(&frame(None)).len(), 4800);
+        assert_eq!(g.sample(&frame(&image(None))).len(), 4800);
     }
 
     #[test]
     fn nothing_changed_is_no_motion() {
-        assert_eq!(change(&frame(None), &frame(None)), None);
+        assert_eq!(change(None, None), None);
     }
 
     #[test]
     fn a_colour_change_of_equal_brightness_is_seen() {
-        let c = change(&frame(None), &frame(Some((320, 240, 64)))).expect("motion");
+        let c = change(None, Some((320, 240, 64))).expect("motion");
         // 64 px from a cell edge covers exactly 8 cells each way.
         assert_eq!((c.x0, c.y0, c.x1, c.y1), (320.0, 240.0, 384.0, 304.0));
         assert!((c.amount - 64.0 / 4800.0).abs() < 1e-9);
@@ -219,12 +220,12 @@ mod tests {
     #[test]
     fn a_speck_smaller_than_min_changed_is_noise() {
         // 8×8 at a cell's sample point: exactly one sample changes.
-        assert_eq!(change(&frame(None), &frame(Some((0, 0, 8)))), None);
+        assert_eq!(change(None, Some((0, 0, 8))), None);
     }
 
     #[test]
     fn a_move_boxes_where_it_was_and_where_it_is() {
-        let c = change(&frame(Some((64, 64, 32))), &frame(Some((160, 64, 32)))).unwrap();
+        let c = change(Some((64, 64, 32)), Some((160, 64, 32))).unwrap();
         assert_eq!((c.x0, c.x1), (64.0, 192.0));
     }
 

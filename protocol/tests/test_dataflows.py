@@ -1,0 +1,51 @@
+"""Every dataflow in the repo keeps the frame rules (protocol/README.md §2.2).
+
+A frame input without `queue_size: 1` would queue frames behind a slow
+analyser; one with `backpressure` would let it block the camera. Both look
+fine in a demo and fail on the robot, so they are checked here, on every
+file, rather than remembered.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+import yaml
+
+REPO = Path(__file__).resolve().parents[2]
+DATAFLOWS = sorted((REPO / "dataflows").glob("*.yml"))
+
+
+def frame_inputs(flow: dict):
+    """(node id, input name, spec) for every input fed by some node's `frame`."""
+    for node in flow.get("nodes", []):
+        for name, spec in (node.get("inputs") or {}).items():
+            source = spec if isinstance(spec, str) else spec.get("source", "")
+            if source.endswith("/frame"):
+                yield node["id"], name, spec
+
+
+def test_there_are_dataflows_to_check():
+    assert DATAFLOWS, "no dataflows/*.yml found"
+
+
+@pytest.mark.parametrize("path", DATAFLOWS, ids=lambda p: p.name)
+def test_frame_inputs_keep_only_the_newest_frame(path):
+    flow = yaml.safe_load(path.read_text())
+    inputs = list(frame_inputs(flow))
+    assert inputs, f"{path.name}: nothing reads frames"
+    for node, name, spec in inputs:
+        assert isinstance(spec, dict) and spec.get("queue_size") == 1, (
+            f"{path.name}: {node}.{name} must be {{source: …/frame, queue_size: 1}}"
+        )
+        assert spec.get("queue_policy", "drop_oldest") == "drop_oldest", (
+            f"{path.name}: {node}.{name} must not use backpressure on frames"
+        )
+
+
+@pytest.mark.parametrize("path", DATAFLOWS, ids=lambda p: p.name)
+def test_one_camera_node_per_dataflow(path):
+    flow = yaml.safe_load(path.read_text())
+    cameras = [n["id"] for n in flow["nodes"] if "frame" in (n.get("outputs") or [])]
+    assert len(cameras) == 1, f"{path.name}: frame producers {cameras} (AD-1: one camera node)"

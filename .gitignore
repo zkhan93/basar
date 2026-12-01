@@ -2,3 +2,5 @@ target/
 __pycache__/
 *.pyc
 .venv/
+# dora writes each run's logs next to the dataflow
+out/

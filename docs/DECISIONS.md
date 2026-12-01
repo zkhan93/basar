@@ -5,6 +5,8 @@ including for code that no longer exists — that history is why the current
 shape is the shape. Each entry: the decision, why, what was rejected.
 
 All entries are **proposed** (2026-11-29) until the step that tests them lands.
+AD-11 (2026-11-30) moved Basar onto dora-rs; AD-1, AD-4 and AD-8 carry dated
+amendments saying what that changed, below their original text.
 
 ---
 
@@ -22,6 +24,12 @@ also makes the core testable with a file and no camera.
 **Rejected.** OpenCV `VideoCapture`, `nokhwa` or GStreamer inside the core:
 each is a device layer, and each would pull the platform back into the one
 place that is supposed to be free of it.
+
+**Amended 2026-11-30 (AD-11).** There is no single core process any more, and
+no frame socket. The rule survives in dora terms: the **camera node** is the
+only node that opens a device, and every other node takes frames from its
+`frame` output. "Testable without a camera" now means a scene node in place
+of the camera node.
 
 ### AD-2 — The core publishes facts, not pixels, and never decides
 
@@ -66,6 +74,15 @@ on every frame while the detector runs on a few.
 
 **Rejected.** A queue in front of the detector: latency grows without bound.
 One shared rate for all analysers: the cheapest one waits for the dearest.
+
+**Amended 2026-11-30 (AD-11).** The mechanism is now dora's: every input fed
+by a `frame` output is declared `queue_size: 1` with dora's default
+`drop_oldest` policy, which keeps the newest frame for a busy reader and
+never blocks the sender. That replaces the shell's one-frame mailbox and the
+core's FrameBus cursors. Measured on pi-bot (2026-11-30): a reader taking
+0.5 s per frame skipped 304 of 360 frames while motion took every one, and
+the camera node's send stayed at a median of 2 ms. `backpressure` on a frame
+input is forbidden; `protocol/tests/test_dataflows.py` enforces both.
 
 ### AD-5 — Time is when the sensor captured the frame, stamped by the shell
 
@@ -118,6 +135,11 @@ envelope (`core`, `camera`, `captured_ns`, `ts`).
 wrong one has produced lines a host could not classify. A new repo should not
 inherit that.
 
+**Amended 2026-11-30 (AD-11).** The two wires are now the dataflow (each
+analyser's `event` output, one JSON object per message) and ZeroMQ (the
+bridge node republishes that JSON byte for byte). Still one key, one
+envelope; the envelope gains `node`, the dora node that published it.
+
 ### AD-9 — Bearings are in the robot's frame, counter-clockwise positive
 
 x forward, y left, z up (ROS REP-103); azimuth in degrees counter-clockwise
@@ -138,3 +160,59 @@ configured). Recording is a consumer that is off by default.
 **Why.** Raneen's AD-23 for the microphone, and a camera is more sensitive
 than a mic. Trust in a robot that watches a room depends on it being obvious
 when it does.
+
+### AD-11 — Basar is a dora-rs dataflow, not a hand-built core
+
+Every part of Basar is a dora node — one camera node, analyser nodes, a
+ZeroMQ bridge — wired by a YAML dataflow (`dataflows/*.yml`). dora moves the
+messages: frames by shared memory without copying, events as Arrow strings.
+Basar's own code is the nodes, the contract (`protocol/README.md`), and the
+conformance suite.
+
+**Why.** The next steps — faces, then face fingerprints, objects, a small
+VLM — are a graph with dependencies, some models in Python, some too heavy
+for the Pi. We were about to build a declared graph, process isolation,
+restarts and multi-machine placement ourselves; dora (Apache-2.0, v1.1.0)
+already has all four. Measured before deciding, on pi-bot beside Raneen
+(2026-11-30):
+
+| | |
+| --- | --- |
+| dora's daemon, 15 fps of 640×480 frames | 6% of one core, 41 MB |
+| Raneen | 64.3% → 64.6% (unaffected) |
+| camera send | median 2 ms, worst 14 ms after a 68 ms first frame |
+| a Rust node | 19 MB resident, 20 MB binary |
+| a Python node | 80–130 MB resident (numpy, pyarrow) |
+| a node crashing | restarted by policy; the others carried on |
+
+**What it replaced** (step 2's code, which is why we knew what to test dora
+for): the BSR1 frame socket and its 32-byte header, the shell's mailbox, the
+FrameBus, the ingest thread, the EventBus and its sink threads, `serve`, and
+stdin commands (`ping`, `quit`, `snapshot`). What stayed: `camera.json` and
+bearings, the motion analyser, synthetic scenes with exact truth, the
+conformance idea, and `basar-watch`.
+
+**Consequences.**
+- **Rust for always-on nodes, Python only where a model needs it.** A Python
+  node costs 80–130 MB on a 2 GB Pi; four or five is the budget there, and
+  heavier models go to the laptop's GPU as dora nodes on another machine.
+- **"No async runtime" now means in our code.** dora's node API uses tokio
+  inside; Basar's nodes are plain loops.
+- **Raneen is not on dora.** The bridge publishes Basar's events on ZeroMQ,
+  the way Raneen publishes its own, so the robot core hears both the same
+  way. Raneen can move onto dora later; nothing here depends on it.
+- **dora is young** (1.0 in September 2026): the version is pinned
+  (`dora-node-api = "=1.1.0"`, `dora-rs==1.1.0`, CLI v1.1.0).
+
+**Rejected.**
+- **ROS 2** — does the same plumbing, but is heavy for a 2 GB Pi 4 already
+  running Raneen, and its face packages are not maintained for current
+  releases.
+- **Building the graph ourselves** (the "AD-11" first drafted on 2026-11-30:
+  stages in one process, drop-oldest channels between them) — the same
+  ideas, years behind dora, and in-process: one model crashing would take
+  every analyser with it.
+- **Frigate or Viam** — they solve faces and objects, but as a security
+  product and as a platform with a cloud; neither is a part a robot is built
+  from.
+

@@ -1,7 +1,8 @@
 //! The camera, as data (AD-6): `camera.json`, and pixel → bearing (AD-9).
 //!
-//! The core never asks the camera what it is. The shell hands it this file,
-//! and everything the core says about *where* something is comes from it.
+//! No node asks the camera what it is. The dataflow hands every node that
+//! needs it this file (`--camera`), and everything Basar says about *where*
+//! something is comes from it.
 //! The maths is protocol/README.md §5.2; `protocol/bearing.py` is the
 //! reference, and the tests below pin the same cases it pins.
 
@@ -22,6 +23,14 @@ pub struct Camera {
 }
 
 impl Camera {
+    /// Reads and parses a camera file, naming the file in any error.
+    pub fn load(path: &str) -> Result<Camera, String> {
+        std::fs::read_to_string(path)
+            .map_err(|e| e.to_string())
+            .and_then(|text| Camera::from_json(&text))
+            .map_err(|e| format!("camera file {path}: {e}"))
+    }
+
     pub fn from_json(text: &str) -> Result<Camera, String> {
         let v: Value = serde_json::from_str(text).map_err(|e| format!("not JSON: {e}"))?;
         let id = v["id"].as_str().ok_or("`id` must be a string")?.to_string();

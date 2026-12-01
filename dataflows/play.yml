@@ -1,0 +1,37 @@
+# Watch Basar work without a camera: a synthetic scene on a loop, the motion
+# analyser, and the ZeroMQ bridge.
+#
+#   tools/build-nodes.sh && tools/setup.sh        # once
+#   dora run dataflows/play.yml                   # terminal 1 (Ctrl-C stops)
+#   .venv/bin/python tools/basar-watch.py         # terminal 2
+#
+# Paths are relative to this file. Swap the scene with --scene; a real
+# camera node replaces `camera` from build step 5.
+nodes:
+  - id: camera
+    path: ../.venv/bin/python
+    args: >-
+      ../nodes/scene.py --loop
+      --scene ../protocol/fixtures/scenes/crossing.json
+      --camera ../protocol/fixtures/cameras/test-640x480.json
+    inputs:
+      tick: dora/timer/millis/66   # 15 fps, the crossing scene's rate
+    outputs: [frame]
+    # dora 1.1 logs a diagnostic warning for every large output
+    # (dora-rs/dora#2742); per frame, that buries everything else.
+    min_log_level: error
+
+  - id: motion
+    path: ../crates/basar/target/release/basar-motion
+    args: --camera ../protocol/fixtures/cameras/test-640x480.json
+    inputs:
+      frame: {source: camera/frame, queue_size: 1}   # the newest frame wins (AD-4)
+    outputs: [event]
+    restart_policy: on-failure
+    max_restarts: 3
+
+  - id: bridge
+    path: ../crates/basar/target/release/basar-zmq-bridge
+    args: --endpoint tcp://127.0.0.1:5560
+    inputs:
+      motion: motion/event

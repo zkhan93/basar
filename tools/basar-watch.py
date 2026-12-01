@@ -1,23 +1,24 @@
 #!/usr/bin/env python3
 """Watch what Basar sees: its events on ZeroMQ, one readable line each.
 
-The vision twin of Raneen's tools/zmq-watch.py. Point it at a running core
-(started with `--zmq-pub`) and read along:
+The vision twin of Raneen's tools/zmq-watch.py. Point it at the ZeroMQ
+bridge of a running dataflow (`dora run dataflows/play.yml`) and read along:
 
     python3 tools/basar-watch.py [--endpoint tcp://127.0.0.1:5560]
                                  [--motion summary|all|off] [--health every|changes|off]
 
-    23:41:07.2  ready      test-640x480  640x480  analysers: motion  backend: none
+    23:41:07.2  ready      motion  ·  camera test-640x480  640x480
     23:41:07.9  motion       12° left    0° level   box 61–71% × 44–56%  changed 1.1%
-    23:41:09.2  health     15.0 fps in  ·  motion 15.0/s  ·  drops: shell 0  ·  latency 4 ms
-    23:41:12.1  bye
+    23:41:09.2  health     motion  ·  15.0 fps  ·  skipped 0  ·  latency 7 ms (max 8)
+    23:41:12.1  bye        motion stopped cleanly
 
 Motion arrives for every analysed frame, which would scroll everything else
 away, so by default (`--motion summary`) a line is printed when motion starts,
 when its bearing has moved 15° or more since the last line, and when it stops
 (no motion for 1 s). `--motion all` prints every event.
 
-Needs pyzmq (Raspberry Pi OS ships it; elsewhere `uv run --with pyzmq`).
+Needs pyzmq: the repo's .venv has it (tools/setup.sh), and Raspberry Pi OS
+ships it.
 Ctrl-C to stop.
 """
 
@@ -62,32 +63,34 @@ def motion_line(e: dict, note: str = "") -> str:
 
 
 class Health:
-    """Turns cumulative counters into rates between two health events."""
+    """Turns each node's cumulative counters into rates between its reports."""
 
     def __init__(self):
-        self.last: dict | None = None
+        self.last: dict[str, dict] = {}  # node → its previous health
 
     def line(self, e: dict) -> str:
-        prev, self.last = self.last, e
-        if prev and e.get("frames_received", 0) < prev.get("frames_received", 0):
-            prev = None  # counters went backwards: a new session (no `bye` was heard)
-        dt = (e["ts"] - prev["ts"]) if prev else 0
+        node = e.get("node", "?")
+        prev = self.last.get(node)
+        self.last[node] = e
         received = e.get("frames_received", 0)
-        analysed = e.get("frames_analysed") or {}
+        if prev and received < prev.get("frames_received", 0):
+            prev = None  # counters went backwards: the node restarted
+        dt = (e["ts"] - prev["ts"]) if prev else 0
         if prev and dt >= 1.0:  # a shorter window (the final health) is just noise
-            fps = (received - prev.get("frames_received", 0)) / dt
-            before = prev.get("frames_analysed") or {}
-            per = [f"{k} {(v - before.get(k, 0)) / dt:.1f}/s" for k, v in sorted(analysed.items())]
+            rate = f"{(received - prev.get('frames_received', 0)) / dt:.1f} fps"
         else:
-            fps, per = None, [f"{k} {v} total" for k, v in sorted(analysed.items())]
+            rate = f"{received} frames"
         lat = e.get("latency_ms")
         parts = [
-            f"{fps:.1f} fps in" if fps is not None else f"{received} frames in",
-            *(per or ["no analysers"]),
-            f"drops: shell {e.get('seq_gaps', 0)}",
+            node,
+            rate,
+            f"skipped {e.get('frames_skipped', 0)}",
             f"latency {lat['p50']:.0f} ms (max {lat['max']:.0f})" if lat else "latency —",
         ]
         return "health     " + "  ·  ".join(parts)
+
+    def forget(self, node: str) -> None:
+        self.last.pop(node, None)
 
 
 def main() -> int:
@@ -135,7 +138,10 @@ def main() -> int:
                 anything = True
                 e = json.loads(payload)
                 if not introduced and e.get("type") != "ready":
-                    out(f"(joined late: `ready` was missed — this is camera {e.get('camera')})")
+                    out(
+                        f"(joined late: `ready` was missed — hearing {e.get('node')} "
+                        f"on camera {e.get('camera')})"
+                    )
                 introduced = True
                 if args.raw:
                     out(payload.decode())
@@ -158,29 +164,26 @@ def main() -> int:
                         quiet_motion += 1
                 elif kind == "health":
                     text = health.line(e)
-                    key = (round((e.get("frames_received") or 0) / 30), e.get("seq_gaps"))
+                    key = (round((e.get("frames_received") or 0) / 30), e.get("frames_skipped"))
                     if args.health == "every" or (
                         args.health == "changes" and key != last_health_key
                     ):
                         out(text)
                     last_health_key = key
                 elif kind == "ready":
-                    health.last = None
+                    health.forget(e.get("node", "?"))
                     w, h = e.get("resolution", ["?", "?"])
-                    analysers = ", ".join(e.get("analysers") or []) or "none yet"
                     print()
-                    out(
-                        f"ready      {e.get('camera')}  {w}x{h}  analysers: {analysers}  "
-                        f"backend: {e.get('backend')}"
-                    )
+                    out(f"ready      {e.get('node')}  ·  camera {e.get('camera')}  {w}x{h}")
                 elif kind == "error":
-                    out(f"ERROR      {e.get('message')}")
+                    out(f"ERROR      {e.get('node')}: {e.get('message')}")
                 elif kind == "bye":
-                    out("bye        the core stopped cleanly")
-                    health.last = None  # the next session's counters start again
+                    out(f"bye        {e.get('node')} stopped cleanly")
+                    health.forget(e.get("node", "?"))
                     introduced = False
                 else:
-                    rest = {k: v for k, v in e.items() if k not in ("type", "core", "camera", "ts")}
+                    envelope = ("type", "core", "node", "camera", "ts")
+                    rest = {k: v for k, v in e.items() if k not in envelope}
                     out(f"{kind:<10} {json.dumps(rest)}")
 
             if (
@@ -195,8 +198,8 @@ def main() -> int:
             if not anything and time.monotonic() - started > 5:
                 anything = True  # say it once
                 print(
-                    "  (nothing after 5 s — is a core running with --zmq-pub on this endpoint?\n"
-                    "   try:  python3 tools/play-scene.py)\n"
+                    "  (nothing after 5 s — is a dataflow with the ZeroMQ bridge running?\n"
+                    "   try:  dora run dataflows/play.yml)\n"
                 )
     except KeyboardInterrupt:
         print("\nstopped")

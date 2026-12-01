@@ -1,0 +1,38 @@
+[package]
+name = "basar"
+version = "0.2.0"
+edition = "2021"
+description = "Basar's Rust nodes for dora-rs: frames in, facts out"
+license = "MIT"
+
+# One library — the ideas (camera, frames, motion, events, health) — and one
+# binary per dora node. The library knows nothing of dora, so it is tested
+# without a dataflow; `node.rs` is the only place the two meet.
+[lib]
+name = "basar"
+path = "src/lib.rs"
+
+[[bin]]
+name = "basar-motion"
+path = "src/bin/basar-motion.rs"
+
+[[bin]]
+name = "basar-zmq-bridge"
+path = "src/bin/basar-zmq-bridge.rs"
+
+[dependencies]
+# Pinned exactly: dora is young (1.0 in September 2026), and the node API,
+# the Python package and the CLI must match (AD-11).
+dora-node-api = "=1.1.0"
+# Events are JSON (protocol/README.md §3); the camera file is JSON.
+serde_json = "1"
+# The bridge's PUB socket (§4). The same crate and version as Raneen's core,
+# so both publish the same way and build the same way.
+zmq = "0.10.0"
+# clock_gettime(CLOCK_MONOTONIC): latency is measured on the camera's clock (AD-5).
+libc = "0.2"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

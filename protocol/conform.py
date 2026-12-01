@@ -1,282 +1,261 @@
 #!/usr/bin/env python3
-"""Conformance harness: plays the shell, drives any core, checks the facts.
+"""Conformance harness: runs an analyser in a dataflow, checks the facts.
 
-It does what a real shell does (protocol/README.md §1–2): listens on the frame
-socket, starts the core with `{socket}` and `{camera}` filled in, waits for
-`ready`, streams a synthetic scene paced by its own capture timestamps through
-a one-frame mailbox, then closes stdin and checks everything the core wrote.
+For one case it writes a dora dataflow (protocol/README.md §6) —
 
-    python3 protocol/conform.py --scene protocol/fixtures/scenes/crossing.json \\
+    camera   : nodes/scene.py, filming a synthetic scene, writing its truth
+    analyser : the node under test, frame input queue_size 1
+    recorder : protocol/recorder.py, writing every event to a file
+
+— runs it with `dora run`, and checks what the analyser published:
+
+    python protocol/conform.py --scene protocol/fixtures/scenes/crossing.json \\
         --camera protocol/fixtures/cameras/test-640x480.json --expect-motion \\
-        --helper "basar-core serve --frame-socket {socket} --camera {camera}"
+        --analyser crates/basar/target/release/basar-motion
 
-Scenes are synthetic, so for every frame the harness knows where each object
-was drawn and therefore its true bearing (scene.py, bearing.py). A `motion`
-event is checked against the truth *for the frame it names* — by
-`captured_ns`, which is also checked to be a frame that was really sent.
+Scenes are synthetic, so for every frame the scene node records where each
+object was drawn, keyed by `captured_ns`. A `motion` event is checked
+against the truth *for the frame it names*, and that `captured_ns` is
+checked to be a frame that was really sent.
 
-Exit 0 when every check passes. Stdlib only.
+Runs with the repo's .venv (tools/setup.sh), which has dora's Python side;
+the Python nodes run with the same interpreter as this script. Exit 0 when
+every check passes.
 """
 
 from __future__ import annotations
 
 import argparse
-import itertools
 import json
 import os
 import shlex
-import socket
+import shutil
 import subprocess
 import sys
 import tempfile
-import threading
-import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent
+sys.path.insert(0, str(HERE))
 
 from bearing import Camera, angle_gap, bearing
 from scene import Scene
-from wire import Mailbox, frame_bytes
 
-ENVELOPE = ("type", "core", "camera", "ts")
-ABOUT_A_FRAME = {"motion", "appeared", "moved", "disappeared"}
+ENVELOPE = ("type", "core", "node", "camera", "ts")
+ABOUT_A_FRAME = {"motion", "face", "object"}
+NODE = "motion"  # the analyser's node id in the generated dataflow
 
 
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument(
-        "--helper", required=True, help="core command; {socket} and {camera} are filled in"
+        "--analyser",
+        default=str(HERE / "doubles/motion.py"),
+        help="the node under test: an executable, or a .py run with this Python; "
+        "extra args after it are passed on (default: the Python double)",
     )
     p.add_argument("--scene", required=True)
     p.add_argument("--camera", required=True)
     p.add_argument("--speed", type=float, default=1.0, help="2 = twice real time")
-    p.add_argument("--settle", type=float, default=1.0, help="seconds to wait after the last frame")
     p.add_argument("--expect-motion", action="store_true", help="at least one motion event")
     p.add_argument("--expect-no-motion", action="store_true", help="no motion event at all")
     p.add_argument("--azimuth-tolerance", type=float, default=5.0)
     p.add_argument("--elevation-tolerance", type=float, default=5.0)
     p.add_argument(
         "--corrupt",
-        choices=["magic", "resolution", "flags"],
-        help="send a bad frame at frame 5; expect an error and a non-zero exit",
+        choices=["encoding", "resolution", "length", "metadata"],
+        help="the camera breaks frame 5; expect an error and exit 1",
     )
+    p.add_argument("--skip-frames", type=int, default=0, help="the camera drops every Nth frame")
     p.add_argument(
-        "--skip-frames",
+        "--end-slack",
         type=int,
-        default=0,
-        help="leave out every Nth frame's send to make seq gaps (shell drops)",
+        default=2,
+        help="frames at either end of the run an analyser may never see: dora starts it "
+        "after the camera, and stops it before a frame still queued for it is delivered",
     )
+    p.add_argument("--keep", action="store_true", help="keep the case's folder and say where")
     p.add_argument("--verbose", "-v", action="store_true")
     args = p.parse_args()
 
+    if not shutil.which("dora"):
+        print("no `dora` CLI on PATH — see tools/setup.sh")
+        return 2
     cam = Camera.load(args.camera)
     scene = Scene.load(args.scene, cam.width, cam.height)
-    failures: list[str] = []
-    events: list[dict] = []
-    bad_lines: list[str] = []
+    tmp = Path(tempfile.mkdtemp(prefix="basar-conform-"))
+    truth_file, events_file = tmp / "truth.jsonl", tmp / "events.jsonl"
 
-    tmp = tempfile.mkdtemp(prefix="basar-conform-")
-    sock_path = os.path.join(tmp, "frames.sock")
-    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    server.bind(sock_path)
-    server.listen(1)
-    server.settimeout(10)
+    analyser = shlex.split(args.analyser)
+    if analyser[0].endswith(".py"):
+        analyser = [sys.executable, *analyser]
+    # Absolute, but not resolved: resolving .venv/bin/python follows its
+    # symlink out of the venv, and the node would lose dora and numpy.
+    analyser[0] = str(Path(analyser[0]).absolute())
+    camera = str(Path(args.camera).resolve())
+    scene_args = [str(REPO / "nodes/scene.py"), "--scene", str(Path(args.scene).resolve())]
+    scene_args += ["--camera", camera, "--truth", str(truth_file)]
+    if args.skip_frames:
+        scene_args += ["--skip-frames", str(args.skip_frames)]
+    if args.corrupt:
+        scene_args += ["--corrupt", args.corrupt]
+    period_ms = max(1, round(1000 / (scene.fps * args.speed)))
 
-    cmd = args.helper.replace("{socket}", sock_path).replace("{camera}", args.camera)
+    dataflow = {
+        "nodes": [
+            {
+                "id": "camera",
+                "path": sys.executable,
+                "args": shlex.join(scene_args),
+                "inputs": {"tick": f"dora/timer/millis/{period_ms}"},
+                "outputs": ["frame"],
+            },
+            {
+                "id": NODE,
+                "path": analyser[0],
+                "args": shlex.join([*analyser[1:], "--camera", camera]),
+                "inputs": {"frame": {"source": "camera/frame", "queue_size": 1}},
+                "outputs": ["event"],
+            },
+            {
+                "id": "recorder",
+                "path": sys.executable,
+                "args": shlex.join([str(HERE / "recorder.py"), "--out", str(events_file)]),
+                "inputs": {NODE: f"{NODE}/event"},
+            },
+        ]
+    }
+    # JSON is YAML, and needs no YAML library.
+    (tmp / "dataflow.yml").write_text(json.dumps(dataflow, indent=2))
+
     print(f"── {scene.description or Path(args.scene).name}")
-    print(f"  helper     : {cmd}")
-    proc = subprocess.Popen(
-        shlex.split(cmd),
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        bufsize=1,
+    print(f"  analyser   : {shlex.join(analyser)}")
+    seconds = scene.frames / scene.fps / args.speed
+    try:
+        run = subprocess.run(
+            ["dora", "run", str(tmp / "dataflow.yml")],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=seconds + 30,
+            cwd=tmp,
+            env={**os.environ, "RUST_LOG": "error"},
+        )
+        code, log = run.returncode, run.stdout + run.stderr
+    except subprocess.TimeoutExpired as e:
+        code, log = None, (e.stdout or b"").decode() + (e.stderr or b"").decode()
+
+    failures = check(args, cam, code, truth_file, events_file)
+    if args.verbose or (failures and log.strip()):
+        tail = [line for line in log.splitlines() if line.strip()][-8:]
+        print("  dora       : " + "\n               ".join(tail))
+    if args.keep:
+        print(f"  kept       : {tmp}")
+    else:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return report(failures)
+
+
+def check(args, cam: Camera, code, truth_file: Path, events_file: Path) -> list[str]:
+    failures: list[str] = []
+    if code is None:
+        failures.append("the dataflow did not finish (timeout)")
+
+    sent = (
+        [json.loads(line) for line in truth_file.read_text().splitlines()]
+        if (truth_file.exists())
+        else []
+    )
+    events = (
+        [json.loads(line) for line in events_file.read_text().splitlines()]
+        if (events_file.exists())
+        else []
+    )
+    print(
+        f"  frames     : {len(sent)} sent"
+        + (f", every {args.skip_frames}th dropped" if args.skip_frames else "")
+    )
+    print(
+        f"  events     : {summarise([e.get('type', e.get('_not_json') and 'NOT-JSON') for e in events])}"
     )
 
-    ready = threading.Event()
-    stderr_lines: list[str] = []
-
-    def read_stdout():
-        for line in proc.stdout:
-            line = line.rstrip("\n")
-            try:
-                e = json.loads(line)
-            except ValueError:
-                e = None
-            if not isinstance(e, dict):
-                bad_lines.append(line)
-                continue
-            e["_t"] = time.monotonic_ns()
-            events.append(e)
-            if e.get("type") == "ready":
-                ready.set()
-
-    def read_stderr():
-        for line in proc.stderr:
-            stderr_lines.append(line.rstrip("\n"))
-            if args.verbose:
-                print(f"  [helper] {line.rstrip()}")
-
-    out_t = threading.Thread(target=read_stdout, daemon=True)
-    err_t = threading.Thread(target=read_stderr, daemon=True)
-    out_t.start()
-    err_t.start()
-
-    mailbox = None
-    truth: dict[int, list] = {}  # captured_ns → objects placed in that frame
-    try:
-        # Wait for the connection, but not for a core that has already exited.
-        server.settimeout(0.2)
-        deadline = time.monotonic() + 10
-        conn = None
-        while conn is None:
-            try:
-                conn, _ = server.accept()
-            except TimeoutError:
-                if proc.poll() is not None or time.monotonic() > deadline:
-                    failures.append("the core never connected to the frame socket")
-                    raise _Stop
-        conn.settimeout(None)
-        deadline = time.monotonic() + 10
-        while not ready.wait(0.2):
-            if proc.poll() is not None or time.monotonic() > deadline:
-                break
-        if not ready.is_set():
-            failures.append("no `ready` within 10 s of connecting")
-            raise _Stop
-
-        mailbox = Mailbox(conn)
-        period_ns = int(1e9 / scene.fps)
-        start_ns = time.monotonic_ns()
-        for f in range(scene.frames):
-            due = start_ns + int(f * period_ns / args.speed)
-            delay = (due - time.monotonic_ns()) / 1e9
-            if delay > 0:
-                time.sleep(delay)
-            # Stamped as if captured at real pace: captured time is the
-            # scene's clock, which the core must use rather than arrival.
-            captured_ns = start_ns + f * period_ns
-            if args.skip_frames and f % args.skip_frames == args.skip_frames - 1:
-                continue
-            truth[captured_ns] = scene.placed(f)
-            corrupt = args.corrupt if f == 5 else None
-            mailbox.put(
-                f,
-                captured_ns,
-                frame_bytes(f, captured_ns, cam.width, cam.height, scene.render(f), corrupt),
-            )
-            if proc.poll() is not None:
-                break
-        time.sleep(args.settle)
-        mailbox.close()
-        if mailbox.error and not args.corrupt:
-            failures.append(mailbox.error)
-    except _Stop:
-        pass
-
-    # End of session: EOF on stdin (§1.4).
-    try:
-        proc.stdin.close()
-    except OSError:
-        pass
-    try:
-        proc.wait(timeout=10)
-    except subprocess.TimeoutExpired:
-        failures.append("the core did not exit within 10 s of stdin EOF")
-        proc.kill()
-        proc.wait()
-    out_t.join(timeout=2)
-    err_t.join(timeout=2)
-    server.close()
-    try:
-        os.unlink(sock_path)
-        os.rmdir(tmp)
-    except OSError:
-        pass
-
-    types = [e.get("type") for e in events]
-    print(f"  events     : {summarise(types)}")
-    if mailbox:
-        print(
-            f"  frames     : {len(mailbox.sent)} sent, {mailbox.dropped} dropped by the mailbox"
-            + (f", every {args.skip_frames}th skipped" if args.skip_frames else "")
-        )
-
-    # ── stdout is protocol ───────────────────────────────────────────────
-    for line in bad_lines[:3]:
-        failures.append(f"stdout line is not a JSON object: {line[:80]!r}")
-
+    # ── every event is well-formed ───────────────────────────────────────
     for e in events:
+        if "_not_json" in e:
+            failures.append(f"published something that is not JSON: {e['_not_json'][:60]!r}")
+            break
         missing = [k for k in ENVELOPE if k not in e]
         if missing:
             failures.append(f"`{e.get('type')}` lacks envelope key(s) {missing}")
             break
-    for e in events:
-        if e.get("core") not in (None, "basar") or e.get("camera") not in (None, cam.id):
-            failures.append(
-                f"`{e.get('type')}` has core={e.get('core')!r} camera={e.get('camera')!r}"
-            )
+        if e["core"] != "basar" or e["node"] != NODE:
+            failures.append(f"envelope says core={e['core']!r} node={e['node']!r}")
             break
 
-    # ── a corrupt frame must end the session loudly ──────────────────────
-    if args.corrupt:
-        if "error" not in types:
-            failures.append(f"a bad frame ({args.corrupt}) produced no `error` event")
-        if proc.returncode == 0:
-            failures.append(f"a bad frame ({args.corrupt}) still exited 0")
-        return report(failures)
-
-    # ── lifecycle ────────────────────────────────────────────────────────
+    types = [e.get("type") for e in events]
     if not types or types[0] != "ready":
-        failures.append(f"first event is {types[:1]}, not `ready`")
-    else:
-        r = events[0]
-        if r.get("protocol") != 1:
-            failures.append(f"`ready.protocol` is {r.get('protocol')!r}, not 1")
-        if r.get("resolution") != [cam.width, cam.height]:
-            failures.append(
-                f"`ready.resolution` is {r.get('resolution')}, not {[cam.width, cam.height]}"
-            )
-    if not types or types[-1] != "bye":
-        failures.append(f"last event is {types[-1:]}, not `bye`")
-    if len(types) >= 2 and types[-2] != "health":
-        failures.append("no final `health` just before `bye`")
-    if proc.returncode != 0:
-        failures.append(f"exit code {proc.returncode} after a clean session")
-
-    # ── health accounts for every frame ─────────────────────────────────
-    healths = [e for e in events if e.get("type") == "health"]
-    if healths and mailbox:
-        final = healths[-1]
-        got = final.get("frames_received")
-        if got != len(mailbox.sent):
-            failures.append(
-                f"final health says frames_received={got}, harness sent {len(mailbox.sent)}"
-            )
-        sent_seqs = [s for s, _ in mailbox.sent]
-        gaps = sum(b - a - 1 for a, b in itertools.pairwise(sent_seqs))
-        if final.get("seq_gaps") != gaps:
-            failures.append(
-                f"final health says seq_gaps={final.get('seq_gaps')}, "
-                f"the seq numbers sent had {gaps}"
-            )
-        print(
-            f"  health     : {json.dumps({k: final.get(k) for k in ('frames_received', 'frames_analysed', 'seq_gaps', 'latency_ms')})}"
+        failures.append(f"the first event must be `ready`, got {types[:1]}")
+    elif events[0].get("protocol") != 2 or events[0].get("resolution") != [cam.width, cam.height]:
+        failures.append(
+            f"`ready` says {events[0]}, expected protocol 2 at {cam.width}x{cam.height}"
         )
 
-    # ── facts about frames ───────────────────────────────────────────────
-    sent_ns = {ns for _, ns in mailbox.sent} if mailbox else set()
-    motions = [e for e in events if e.get("type") == "motion"]
-    for e in (e for e in events if e.get("type") in ABOUT_A_FRAME):
-        if e.get("captured_ns") not in sent_ns:
+    # ── a broken frame ends the analyser loudly ──────────────────────────
+    if args.corrupt:
+        errors = [e for e in events if e.get("type") == "error"]
+        if not errors:
+            failures.append(f"a frame with bad {args.corrupt} produced no `error`")
+        else:
+            print(f"  error      : {errors[0].get('message')}")
+        if "bye" in types:
+            failures.append("`bye` after a broken frame: the analyser carried on")
+        if code == 0:
+            failures.append("dora exited 0, so the analyser did not exit 1")
+        return failures
+
+    # ── a clean end: health, then bye, then exit 0 ────────────────────────
+    if types[-2:] != ["health", "bye"]:
+        failures.append(f"a clean end is `health`, `bye`; the last events were {types[-2:]}")
+    if "error" in types:
+        failures.append(f"unexpected error: {next(e for e in events if e['type'] == 'error')}")
+    if code not in (0, None):
+        failures.append(f"dora exited {code} after a clean run")
+
+    # ── health accounts for frames ───────────────────────────────────────
+    healths = [e for e in events if e.get("type") == "health"]
+    if healths and sent:
+        final = healths[-1]
+        got, skipped = final.get("frames_received", 0), final.get("frames_skipped", 0)
+        seqs = [s["seq"] for s in sent]
+        if not 1 <= got <= len(sent):
+            failures.append(f"frames_received={got}, but {len(sent)} were sent")
+        # Every seq from the first the analyser saw to the last is either
+        # received or skipped, so the total can only fall short by frames at
+        # either end that it never saw (--end-slack).
+        span = seqs[-1] - seqs[0] + 1
+        if not span - args.end_slack <= got + skipped <= span:
             failures.append(
-                f"`{e['type']}` names captured_ns={e.get('captured_ns')}, "
-                "which is no frame that was sent"
+                f"frames_received {got} + frames_skipped {skipped} = {got + skipped}, "
+                f"but seq ran {seqs[0]}–{seqs[-1]} ({span})"
+            )
+        if args.skip_frames and args.speed == 1 and skipped < span // args.skip_frames - 1:
+            failures.append(
+                f"the camera dropped ~{span // args.skip_frames}, frames_skipped={skipped}"
+            )
+        keys = ("frames_received", "frames_skipped", "latency_ms")
+        print(f"  health     : {json.dumps({k: final.get(k) for k in keys})}")
+
+    # ── facts about frames ───────────────────────────────────────────────
+    truth = {s["captured_ns"]: s["placed"] for s in sent}
+    for e in (e for e in events if e.get("type") in ABOUT_A_FRAME):
+        if e.get("captured_ns") not in truth:
+            failures.append(
+                f"`{e['type']}` names captured_ns={e.get('captured_ns')}, no frame sent"
             )
             break
 
+    motions = [e for e in events if e.get("type") == "motion"]
     worst_az = worst_el = 0.0
     for e in motions:
         placed = truth.get(e.get("captured_ns"), [])
@@ -295,41 +274,30 @@ def main() -> int:
         if not (0 <= x0 <= x1 <= 1 and 0 <= y0 <= y1 <= 1 and 0 < amount <= 1):
             failures.append(f"motion box/amount out of range: box={e['box']} amount={amount}")
         # The nearest object, by azimuth, is the one this is about.
-        true = min((bearing(cam, *p.centre) for p in placed), key=lambda t: angle_gap(t[0], az))
+        true = min((bearing(cam, u, v) for _id, u, v in placed), key=lambda t: angle_gap(t[0], az))
         worst_az = max(worst_az, angle_gap(true[0], az))
         worst_el = max(worst_el, abs(true[1] - el))
         if args.verbose:
             print(
-                f"  motion     : az {az:6.1f} (true {true[0]:6.1f})  el {el:5.1f} "
-                f"(true {true[1]:5.1f})  amount {amount:.3f}"
+                f"  motion     : az {az:6.1f} (true {true[0]:6.1f})  el {el:5.1f} (true {true[1]:5.1f})"
             )
     if motions:
         print(
-            f"  motion     : {len(motions)} events, worst error azimuth {worst_az:.1f}°, "
-            f"elevation {worst_el:.1f}°"
+            f"  motion     : {len(motions)} events, worst error azimuth {worst_az:.1f}°, elevation {worst_el:.1f}°"
         )
         if worst_az > args.azimuth_tolerance:
             failures.append(
-                f"a motion azimuth was {worst_az:.1f}° from the truth "
-                f"(tolerance {args.azimuth_tolerance}°)"
+                f"a motion azimuth was {worst_az:.1f}° off (tolerance {args.azimuth_tolerance}°)"
             )
         if worst_el > args.elevation_tolerance:
             failures.append(
-                f"a motion elevation was {worst_el:.1f}° from the truth "
-                f"(tolerance {args.elevation_tolerance}°)"
+                f"a motion elevation was {worst_el:.1f}° off (tolerance {args.elevation_tolerance}°)"
             )
     if args.expect_motion and not motions:
         failures.append("expected motion, got no `motion` event")
     if args.expect_no_motion and motions:
         failures.append(f"expected no motion, got {len(motions)} `motion` events")
-
-    if failures and stderr_lines and not args.verbose:
-        print("  stderr     : " + "\n               ".join(stderr_lines[-5:]))
-    return report(failures)
-
-
-class _Stop(Exception):
-    pass
+    return failures
 
 
 def summarise(types: list) -> str:
@@ -340,7 +308,7 @@ def summarise(types: list) -> str:
             out[-1] = f"{t} ×{n}"
         else:
             out.append(str(t))
-    return ", ".join(out)
+    return ", ".join(out) or "none"
 
 
 def report(failures: list[str]) -> int:

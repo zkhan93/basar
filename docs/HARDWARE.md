@@ -5,7 +5,7 @@ Step 0 of the build order (ARCHITECTURE.md §6): what Basar runs on, measured.
 ## Now: Camera Module v1 on pi-bot (2026-11-29)
 
 A stand-in until a **Camera Module 3** replaces it. Nothing in the core may
-depend on which one it is (AD-1, AD-6): the swap changes the shell's capture
+depend on which one it is (AD-1, AD-6): the swap changes the camera node's capture
 settings and `cameras/*.json`, nothing else.
 
 | | |
@@ -15,11 +15,11 @@ settings and `cameras/*.json`, nothing else.
 | Detected by | `camera_auto_detect=1`; `libcamera-hello --list-cameras` |
 | Sensor modes | 640×480 @ 58.9 fps (2×2 binned, full field) · 1296×972 @ 43.3 · 1920×1080 @ 30.6 (cropped, narrower field) · 2592×1944 @ 15.6 |
 | Field of view | 53.5° × 41.4° (datasheet), so ~52.8° at 640×480 — see `cameras/pi-bot-ov5647.json` |
-| Software present | libcamera apps (`libcamera-still`, `-vid`, …), `v4l2-ctl`, `ffmpeg`. **Not** present: `picamera2` (the Python binding the Pi shell will likely use) |
+| Software present | libcamera apps (`libcamera-still`, `-vid`, …), `v4l2-ctl`, `ffmpeg`. **Not** present: `picamera2` (the Python binding the Pi camera node will likely use) |
 | Shares the Pi with | Raneen: `raneen-core` + the 4-channel mic feeder + the LED ring |
 
 A test still at 1296×972 came out upright, sharp and well exposed indoors —
-no rotation or flip needed in the shell as mounted on the desk.
+no rotation or flip needed in the camera node as mounted on the desk.
 
 ### CPU, measured
 
@@ -35,8 +35,9 @@ the debayering). That leaves roughly **three cores** for Basar's core: room
 for a cheap motion analyser on every frame and a small person detector at a
 few frames per second — which step 4 measures rather than assumes.
 
-Not measured yet: YUV→RGB conversion cost in the shell, and RGB copy over the
-socket (13.8 MB/s at this size, expected to be small).
+Not measured yet: YUV→RGB conversion cost in the camera node. Moving the
+frames costs little: through dora's shared memory, a 640×480 frame took a
+median of 2 ms to send on pi-bot (2026-11-30, AD-11).
 
 ### Notes
 

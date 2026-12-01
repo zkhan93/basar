@@ -1,151 +1,167 @@
-# Basar wire protocol — version 1
+# Basar protocol — version 2
 
 **This file is the contract.** Where it and an implementation disagree, the
 implementation is wrong. Change this file and the harness (`conform.py`)
 together; a protocol change with no conformance case is how drift starts.
 
+Basar runs on [dora-rs](https://github.com/dora-rs/dora) (AD-11): every part
+is a **node** in a declared dataflow, and dora moves the messages. This file
+says what Basar's messages are; dora says how they travel.
+
 ```
-shell ── frames: header + RGB24 (AF_UNIX stream) ──▶ core     §2
-shell ── commands: newline JSON (core's stdin)   ──▶ core     §3
-core  ── events: newline JSON (stdout)           ──▶ shell    §4
-core  ── the same events (ZeroMQ PUB, optional)  ──▶ anyone   §4.4
+camera node ── frame: RGB24 + metadata  (queue_size 1) ──▶ analyser nodes   §2
+analyser    ── event: one JSON object per message      ──▶ bridge, others   §3
+bridge      ── the same JSON, byte for byte (ZeroMQ)   ──▶ anyone           §4
 ```
 
 The *why* behind each rule is in `docs/DECISIONS.md`; the AD numbers below
-point there.
+point there. Version 1 (a frame socket and a single core process) is in git
+history, and AD-11 says what replaced what.
 
 ---
 
-## 1. Starting a core
+## 1. A dataflow
 
-```
-basar-core serve --frame-socket <path> --camera <camera.json> [--zmq-pub <endpoint>]
-```
+A dataflow is a YAML file (`dataflows/*.yml`) that lists the nodes and wires
+their outputs to inputs. Three roles:
 
-1. The **shell listens** on `<path>` (AF_UNIX, `SOCK_STREAM`), then starts the
-   core. The core **connects**. A core restart therefore never reopens the
-   camera, and a shell can start capture before the core is ready.
-2. The core reads `<camera.json>` (§5). If it is missing or invalid, the core
-   writes an `error` event and exits non-zero **before** connecting.
-3. Once connected, the core writes `ready` (§4.2). **The shell sends no frame
-   before `ready`.** Frame 0 is then never lost to a core still starting.
-4. The session ends when the core's stdin reaches EOF (the shell died or is
-   done) or on `quit`: the core writes a final `health`, then `bye`, then exits
-   0. Losing the frame socket is an `error` and a non-zero exit.
+| Role | Nodes | Owns |
+| --- | --- | --- |
+| **camera** | exactly one per camera: `nodes/scene.py` (synthetic, for tests and demos); a Pi camera node from build step 5 | the device (AD-1) — no other node opens a camera |
+| **analyser** | `basar-motion`; faces and objects from step 4 | turning frames, or other analysers' facts, into facts |
+| **bridge** | `basar-zmq-bridge` | getting facts off the dataflow, to Raneen and to anyone else |
+
+Every node that needs to know the camera takes `--camera <camera.json>`
+(§5) and checks every frame against it.
+
+```yaml
+nodes:
+  - id: camera
+    path: ../.venv/bin/python
+    args: ../nodes/scene.py --camera ../cameras/test.json --scene … --loop
+    inputs: {tick: dora/timer/millis/66}
+    outputs: [frame]
+  - id: motion
+    path: ../crates/basar/target/release/basar-motion
+    args: --camera ../cameras/test.json
+    inputs:
+      frame: {source: camera/frame, queue_size: 1}
+    outputs: [event]
+  - id: bridge
+    path: ../crates/basar/target/release/basar-zmq-bridge
+    inputs: {motion: motion/event}
+```
 
 ---
 
-## 2. Frames — shell → core
+## 2. Frames — the camera node's `frame` output
 
-Each frame is a **32-byte header** followed by the pixels. All integers are
-little-endian.
+**Data:** an Arrow `UInt8` array of exactly `width × height × 3` bytes:
+packed **RGB24**, R, G, B per pixel, rows top to bottom, pixels left to
+right, no row padding (AD-3).
 
-| Offset | Field | Type | Meaning |
-| --- | --- | --- | --- |
-| 0 | `magic` | 4 bytes | the ASCII bytes `BSR1`. Anything else: the stream is out of step — `error`, exit non-zero |
-| 4 | `seq` | `u32` | frame number, +1 per frame the camera delivered. A gap means the shell dropped frames (§2.2) |
-| 8 | `captured_ns` | `u64` | when the sensor captured the frame, `CLOCK_MONOTONIC` nanoseconds on the shell's host (AD-5) |
-| 16 | `width` | `u16` | must equal `camera.json`'s `resolution[0]` |
-| 18 | `height` | `u16` | must equal `resolution[1]` |
-| 20 | `stride` | `u32` | bytes per row, ≥ `width × 3` (padding allowed, ignored) |
-| 24 | `bytes` | `u32` | payload length; must equal `stride × height` |
-| 28 | `flags` | `u32` | 0. Reserved (e.g. a later shared-memory mode). Non-zero: `error`, exit |
+**Metadata parameters** (dora's per-message key/values), all required:
 
-Then `bytes` bytes of **RGB24**: 3 bytes per pixel in R, G, B order, rows
-top to bottom, pixels left to right (AD-3).
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `encoding` | string | `"rgb8"`. Anything else is an error |
+| `width`, `height` | integer | must equal `camera.json`'s `resolution` |
+| `seq` | integer | frame number, +1 per frame the camera delivered. A gap is a frame dropped — by the camera, or by dora because the reader was busy (§2.2) |
+| `captured_ns` | integer | when the sensor captured the frame, `CLOCK_MONOTONIC` nanoseconds on the camera's host (AD-5) |
 
-A frame whose `width`/`height` differ from the camera's is an `error` and a
-non-zero exit, never a resize. Vision that *almost* works — a BGR/RGB swap,
-a wrong resolution read as the right one — is the failure this prevents.
+A reader that gets a frame breaking any of these rules — wrong encoding,
+wrong size, a length that is not `width × height × 3`, a missing key —
+publishes an `error` event and **exits 1**. Never a resize, never a guess:
+vision that *almost* works is the failure this prevents.
 
 ### 2.1 Time
 
-`captured_ns` is the only clock. A core must not infer time from frame
-counts or arrival, and must not assume a frame rate: the rate may vary, and
-frames may be missing. Every event about a frame carries that frame's
-`captured_ns` (§4.1).
+`captured_ns` is the only clock. A node must not infer time from frame
+counts or arrival, and must not assume a frame rate. Every event about a
+frame carries that frame's `captured_ns` (§3.1). dora's own message
+timestamps are for dora; they are not capture times.
 
 ### 2.2 The newest frame wins (AD-4)
 
-**The shell never blocks on the core.** A shell keeps a one-frame mailbox in
-front of the socket: a new frame replaces any frame still waiting to be sent,
-and the replaced frame is a drop. (A frame already being written is finished
-first; frames are never split or interleaved.) The `seq` gap tells the core.
+**Every input fed by a `frame` output is declared `queue_size: 1`.** dora
+then keeps only the newest frame for a busy reader and drops the rest
+(`drop_oldest`, its default) — the camera is never held up by a slow
+analyser, and a slow analyser never works on an old frame. The reader sees
+the drop as a `seq` gap and counts it (`frames_skipped`, §3.2).
 
-Inside the core, each analyser takes the newest frame available when it is
-ready for one. Falling behind skips frames; it never queues them.
-
----
-
-## 3. Commands — stdin → core
-
-One JSON object per line.
-
-| Command | Effect |
-| --- | --- |
-| `{"cmd": "ping"}` | the core answers `{"type": "pong"}` |
-| `{"cmd": "quit"}` | final `health`, `bye`, exit 0 |
-| `{"cmd": "snapshot"}` | publish the newest frame once as JPEG on ZeroMQ `frame` (§4.4). Not part of conformance in v1 |
-
-EOF on stdin means `quit`. An unknown command is an `error` event, and the
-core carries on.
+`queue_policy: backpressure` is forbidden on frame inputs: it would let a
+slow reader block the camera. `protocol/tests/test_dataflows.py` checks every
+dataflow in the repo for both rules.
 
 ---
 
-## 4. Events — core → stdout (and ZeroMQ)
+## 3. Events — every analyser's `event` output
 
-One JSON object per line on **stdout**, nothing else on stdout ever — logs go
-to stderr. Keys not listed here may be added; consumers must ignore keys they
-do not know.
+**Data:** a one-element Arrow `Utf8` array holding one JSON object: one
+event per message. Keys not listed here may be added; consumers must ignore
+keys they do not know.
 
-### 4.1 Envelope
+### 3.1 Envelope
 
 Every event has:
 
 | Key | Meaning |
 | --- | --- |
-| `type` | the event's name (AD-8: the same key on stdout and ZeroMQ) |
+| `type` | the event's name (AD-8) |
 | `core` | `"basar"` |
+| `node` | the dora node id that published it (`"motion"`) |
 | `camera` | `camera.json`'s `id` |
-| `ts` | wall-clock seconds (float), when the event was written — for humans and logs |
+| `ts` | wall-clock seconds (float), when it was published — for humans and logs |
 
-Events **about a frame** (`motion`, `appeared`, `moved`, `disappeared`) also
-have `captured_ns`: the capture time of the frame the fact was computed from.
+Events **about a frame** (`motion`, later `face`, `object`) also have
+`captured_ns`: the capture time of the frame the fact was computed from.
 
-### 4.2 Events in version 1
+### 3.2 Events in version 2
 
 | `type` | When | Keys |
 | --- | --- | --- |
-| `ready` | once, after connecting | `protocol: 1`, `resolution: [w, h]`, `analysers: ["motion", …]`, `backend` (string) |
+| `ready` | once, when the node has read its configuration | `protocol: 2`, `resolution: [w, h]` |
 | `motion` | an analysed frame differs from the previous analysed one | `captured_ns`, `box`, `azimuth`, `elevation`, `amount` |
-| `health` | every 2 s, and once just before `bye` | `frames_received`, `frames_analysed: {analyser: n}`, `seq_gaps`, `latency_ms: {p50, max}` (capture → event, over the period; `null` if no event) |
-| `pong` | after `ping` | — |
+| `health` | every 2 s, and once just before `bye` | `frames_received`, `frames_skipped`, `latency_ms: {p50, max}` (capture → event, over the period; `null` if no event) |
 | `error` | anything wrong | `message` |
-| `bye` | last line before a clean exit | — |
+| `bye` | last event before a clean exit | — |
 
 - `box`: `[x0, y0, x1, y1]`, each 0–1 of the image width/height, in the
   continuous pixel convention of §5.1.
 - `azimuth`, `elevation`: degrees, of the **centre of `box`**, in the robot's
   frame (§5.2). Rounded to 0.1.
 - `amount`: the fraction of the image that changed, 0–1.
-- `frames_received` counts frames the core has read in full, from the start
-  of the session. `seq_gaps` counts frames the shell reported as dropped
-  (the sum of gaps in `seq`).
+- `frames_received`: frames this node got, from its start. `frames_skipped`:
+  the sum of `seq` gaps it saw — frames the camera dropped plus frames dora
+  dropped while this node was busy.
 
-### 4.3 Planned (step 4, not in conformance yet)
+A node ends cleanly when dora stops it or all its inputs close: final
+`health`, then `bye`, then exit 0. A configuration error (a bad
+`camera.json`, a bad flag) is an `error` and **exit 2**; a bad frame is an
+`error` and **exit 1**.
 
-`appeared`, `moved`, `disappeared` with `track`, `label`, `confidence`,
-`box`, `azimuth`, `elevation` (AD-7). A track is published only once it is
-settled, `moved` is rate-limited, `disappeared` follows a timeout.
+### 3.3 Planned (step 4, not in conformance yet)
 
-### 4.4 ZeroMQ
+`face` and `object` with `box`, `azimuth`, `elevation`, `confidence`, and a
+`track` id once settled (AD-7); a face fingerprint for the robot core to
+remember people by. Crops of what was found travel as their own messages,
+never as a stream (AD-2).
 
-With `--zmq-pub <endpoint>` the core also publishes on a PUB socket:
+---
+
+## 4. Off the dataflow — the ZeroMQ bridge
+
+`basar-zmq-bridge` subscribes to any number of `event` outputs and
+publishes each event on a ZeroMQ PUB socket:
 
 | Topic | Frames | Content |
 | --- | --- | --- |
-| `event` | 2: topic, JSON | every stdout event, byte-for-byte the same JSON |
-| `frame` | 3: topic, JSON header, JPEG | snapshots only, never a stream (AD-2) |
+| `event` | 2: topic, JSON | every event, byte-for-byte the JSON the node published |
+
+The endpoint is `--endpoint` or `BASAR_ZMQ_PUB`, default
+`tcp://127.0.0.1:5560` (Raneen uses 5555). `--stdout` also prints every
+event, one per line. The bridge adds nothing and changes nothing: what a
+ZeroMQ subscriber reads is what the dataflow carried.
 
 ---
 
@@ -163,7 +179,7 @@ With `--zmq-pub <endpoint>` the core also publishes on a PUB socket:
 ```
 
 `distortion` (OpenCV's k1, k2, p1, p2, k3) is carried but **ignored in
-version 1**; bearings assume a pinhole. `xyz_m` is carried for consumers that
+version 2**; bearings assume a pinhole. `xyz_m` is carried for consumers that
 need it; bearings are directions and do not use it.
 
 ### 5.1 Pixels
@@ -199,14 +215,16 @@ The robot's frame follows ROS REP-103: **x forward, y left, z up** (AD-9).
 ## 6. Conformance
 
 ```bash
-./protocol/run-suite.sh                         # against the stand-in core
-./protocol/run-suite.sh "basar-core serve --frame-socket {socket} --camera {camera}"
+tools/setup.sh                                  # once: .venv with dora-rs, pyarrow, numpy
+./protocol/run-suite.sh                         # every case, against the Python double
+./protocol/run-suite.sh crates/basar/target/release/basar-motion
 ```
 
-`conform.py` plays the shell: it listens, starts the core, waits for `ready`,
-streams a scene (`fixtures/scenes/*.json`) paced by its own timestamps through
-a one-frame mailbox, closes stdin, and checks what came back. Scenes are
-synthetic so the truth is exact: every object's pixel position, and so its
-bearing, is known for every frame. `protocol/doubles/fake-core.py` is a
-second, independent implementation in Python, so the harness is never only
-tested against itself.
+For each case `conform.py` writes a dataflow — `nodes/scene.py` as the
+camera, the analyser under test, and `recorder.py`, which writes every event
+to a file — runs it with `dora run`, and checks what came back. Scenes are
+synthetic, so the truth is exact: the scene node records where every object
+was drawn in every frame it sent, keyed by `captured_ns`, and each `motion`
+is checked against the truth for the frame it names.
+`protocol/doubles/motion.py` is a second, independent analyser in Python, so
+the harness is never only tested against itself.
