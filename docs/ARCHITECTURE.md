@@ -283,6 +283,11 @@ Each step ends with something that runs, the way Raneen's direction work did.
   answer may teach a profile. Remembering who someone *is* belongs to the
   robot core; Basar publishes the face, its bearing, a fingerprint and a
   crop.
+- **One watcher for hearing and sight** (decided 2026-11-30: wait). A solid
+  watcher showing Raneen and Basar together — what was heard, from where,
+  beside what was seen — is wanted, and will be built once Raneen is a dora
+  dataflow too, so it can subscribe to both directly instead of through two
+  bridges. Until then: Basar's web watcher, and Raneen's `zmq-watch`.
 - **Raneen on dora.** Raneen is not a dora dataflow; the bridge meets it on
   ZeroMQ. Moving Raneen onto dora would put hearing and sight in one graph,
   which fusion would like. Not needed yet, and not Basar's decision.
