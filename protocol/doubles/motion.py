@@ -108,15 +108,20 @@ class Analyser:
                 x0, x1 = cols.min() * GRID, min((cols.max() + 1) * GRID, self.width)
                 y0, y1 = rows.min() * GRID, min((rows.max() + 1) * GRID, self.height)
                 az, el = self.bearing((x0 + x1) / 2, (y0 + y1) / 2)
-                box = [x0 / self.width, y0 / self.height, x1 / self.width, y1 / self.height]
-                self.emit(
-                    "motion",
-                    captured_ns=captured_ns,
-                    box=[round(float(b), 4) for b in box],
-                    azimuth=round(az, 1),
-                    elevation=round(el, 1),
-                    amount=round(float(changed.sum()) / changed.size, 4),
-                )
+                box = [
+                    round(float(b), 4)
+                    for b in (x0 / self.width, y0 / self.height, x1 / self.width, y1 / self.height)
+                ]
+                amount = round(float(changed.sum()) / changed.size, 4)
+                # One region: this double does not separate areas, which the
+                # contract allows (regions may be one); the Rust one does.
+                region = {
+                    "box": box,
+                    "azimuth": round(az, 1),
+                    "elevation": round(el, 1),
+                    "amount": amount,
+                }
+                self.emit("motion", captured_ns=captured_ns, regions=[region], **region)
                 self.latencies.append((time.monotonic_ns() - captured_ns) / 1e6)
         self.previous = current
 

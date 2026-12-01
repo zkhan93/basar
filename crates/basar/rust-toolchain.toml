@@ -1,0 +1,6 @@
+# The same Rust as the Docker images (raneen-dev, basar-cross), so a native
+# build on the laptop and the Pi build in Docker cannot drift apart. Moves
+# with the image, deliberately, not with `rustup update`.
+[toolchain]
+channel = "1.100.0"
+components = ["rustfmt", "clippy"]

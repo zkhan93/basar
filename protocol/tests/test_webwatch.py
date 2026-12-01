@@ -38,6 +38,14 @@ def test_motion_stopped_after_a_quiet_second(monkeypatch):
     assert p.stopped() is None  # said once
 
 
+def test_raw_motion_can_stay_out_of_history_but_unexplained_motion_never_does():
+    p = Policy("off")
+    assert p.keep(motion(-20.0)) is None
+    assert p.keep({"type": "unexplained_motion", "azimuth": 40.0}) == ""
+    assert p.keep({"type": "appeared", "label": "person", "track": 1}) == ""
+    assert p.keep({"type": "moved", "label": "person", "track": 1}) is None
+
+
 def test_all_keeps_every_motion_and_health_never_enters_history():
     p = Policy("all")
     assert [p.keep(motion(a)) for a in (1.0, 2.0)] == ["", ""]

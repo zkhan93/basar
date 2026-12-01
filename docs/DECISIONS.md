@@ -5,8 +5,8 @@ including for code that no longer exists — that history is why the current
 shape is the shape. Each entry: the decision, why, what was rejected.
 
 All entries are **proposed** (2026-11-29) until the step that tests them lands.
-AD-11 (2026-11-30) moved Basar onto dora-rs; AD-12 and AD-13 are the Pi
-camera node and the faces and objects nodes; AD-1, AD-4 and AD-8 carry dated
+AD-11 (2026-11-30) moved Basar onto dora-rs; AD-12 to AD-14 are the Pi
+camera node, the faces and objects nodes, and motion joined with tracks; AD-1, AD-4 and AD-8 carry dated
 amendments saying what that changed, below their original text.
 
 ---
@@ -177,6 +177,52 @@ configured). Recording is a consumer that is off by default.
 **Why.** Raneen's AD-23 for the microphone, and a camera is more sensitive
 than a mic. Trust in a robot that watches a room depends on it being obvious
 when it does.
+
+### AD-14 — Motion belongs to what moved; only unexplained motion is news
+
+Three changes, made together (2026-12-01):
+
+1. **Tracks carry their own motion.** `moved` is sent only when a face or an
+   object really moved (2° or more since it was last reported), with
+   `velocity_dps`. The 2-second heartbeat is gone: it made `moved` mean
+   "still here" too.
+2. **The motion node reports separate regions.** Changed samples are grouped
+   by touching (after growing each by one cell), so two things moving are
+   two regions, not one box between them; the old union stays as the
+   top-level box.
+3. **A new `attention` node** joins motion regions with the live tracks of
+   the faces and objects nodes. A region overlapping a track (20% of the
+   smaller box) is that track moving. A region overlapping nothing known is
+   published as `unexplained_motion`, at most once a second per place, with
+   the edge of the view it touches.
+
+**Why.** Raw motion says pixels changed, not what moved — the user's
+observation, and right: "person 1 is moving left at 12°/s" is a fact a robot
+can use; "pixels changed at 20° left" mostly is not, once tracks exist. The
+one exception is motion nobody can name — at the edge of the view, too small
+or too quick to recognise — which is exactly what a robot body should turn
+towards. So the robot listens to tracks and unexplained motion; raw motion
+stays as the cheap trigger that tells the model nodes when to look, and in
+the web view.
+
+**Why a separate node.** Motion already feeds faces and objects (it gates
+them). Joining inside the motion node would need faces and objects to feed
+motion back — a loop in the dataflow. A third node keeps the graph one way,
+and the join is pure logic, tested without a dataflow.
+
+**Known gap.** A new arrival is unexplained until the objects node has
+looked at it (up to ~2 s at one look every 2 s), so it is reported first as
+unexplained motion and then as `appeared`. That is true, and useful: the
+robot hears of it sooner.
+
+**Planned with the body.** When the robot turns or drives, every pixel
+changes. The motion node will need a "the body is moving" input to stay
+quiet then, and later to subtract the body's own motion.
+
+**Rejected.** Dropping raw motion (the gate needs it, and it is cheap).
+Publishing every motion region with a guessed label (most are explained;
+the robot would drown). Joining motion to tracks in the robot core (every
+consumer would redo it, differently — AD-2's reasoning).
 
 ### AD-13 — Faces and objects: two Rust nodes on ONNX Runtime, gated by motion
 

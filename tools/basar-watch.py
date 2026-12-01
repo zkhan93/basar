@@ -71,7 +71,11 @@ def track_line(e: dict) -> str:
     where = f"{side(e.get('azimuth', 0)):>10}  {height(e.get('elevation', 0)):>8}"
     if kind == "disappeared":
         return f"{kind:<10} {what:<14} {where}   seen {e.get('seen_s', 0):.1f} s"
-    return f"{kind:<10} {what:<14} {where}   {e.get('confidence', 0) * 100:.0f}%"
+    speed = e.get("velocity_dps")
+    going = ""
+    if speed and abs(speed[0]) >= 1:
+        going = f"   going {'left' if speed[0] > 0 else 'right'} {abs(speed[0]):.0f}°/s"
+    return f"{kind:<10} {what:<14} {where}   {e.get('confidence', 0) * 100:.0f}%{going}"
 
 
 class Health:
@@ -109,7 +113,12 @@ class Health:
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("--endpoint", default="tcp://127.0.0.1:5560")
-    p.add_argument("--motion", choices=["summary", "all", "off"], default="summary")
+    p.add_argument(
+        "--motion",
+        choices=["off", "summary", "all"],
+        default="off",
+        help="raw motion: off by default — tracks and unexplained motion say what moved",
+    )
     p.add_argument(
         "--health",
         choices=["every", "changes", "off"],
@@ -120,7 +129,8 @@ def main() -> int:
         "--tracks",
         choices=["changes", "all", "off"],
         default="changes",
-        help="faces and objects: changes = appeared/disappeared; all = also moved and fingerprints",
+        help="faces and objects: changes = appeared/disappeared; all = also moved (with speed) "
+        "and fingerprints",
     )
     p.add_argument("--raw", action="store_true", help="print the JSON as it arrives")
     args = p.parse_args()
@@ -194,6 +204,12 @@ def main() -> int:
                     w, h = e.get("resolution", ["?", "?"])
                     print()
                     out(f"ready      {e.get('node')}  ·  camera {e.get('camera')}  {w}x{h}")
+                elif kind == "unexplained_motion":
+                    edge = f"   at the {e['edge']} edge" if e.get("edge") else ""
+                    out(
+                        f"UNEXPLAINED {side(e.get('azimuth', 0)):>9}  {height(e.get('elevation', 0)):>8}"
+                        f"   something unrecognised moved{edge}"
+                    )
                 elif kind in ("appeared", "moved", "disappeared", "fingerprint"):
                     if args.tracks == "off" or (
                         args.tracks == "changes" and kind in ("moved", "fingerprint")

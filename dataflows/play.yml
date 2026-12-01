@@ -31,11 +31,20 @@ nodes:
     restart_policy: on-failure
     max_restarts: 3
 
+  # With no faces or objects here, every motion region is unexplained.
+  - id: attention
+    path: ../crates/basar/target/release/basar-attention
+    args: --camera ../protocol/fixtures/cameras/test-640x480.json
+    inputs:
+      motion: motion/event
+    outputs: [event]
+
   - id: bridge
     path: ../crates/basar/target/release/basar-zmq-bridge
     args: --endpoint tcp://127.0.0.1:5560
     inputs:
       motion: motion/event
+      attention: attention/event
 
   # A debugging view, and the one place pixels leave the dataflow: localhost
   # only (AD-2, AD-10). It encodes JPEGs only while a browser is watching.
@@ -45,4 +54,5 @@ nodes:
     inputs:
       frame: {source: camera/frame, queue_size: 1}
       motion: motion/event
+      attention: attention/event
 

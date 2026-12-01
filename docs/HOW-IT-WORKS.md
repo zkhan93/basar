@@ -296,6 +296,13 @@ Three choices worth knowing:
   the place a thing left and the place it arrived, so the centre sits
   between them, half a step behind. For a direction to turn towards, that
   is close enough. Following a thing over time is the detectors' job.
+- **Separate things are separate regions.** Changed samples that touch are
+  one region; two people moving apart are two (AD-14). The event's top-level
+  box is their union; `regions` lists each.
+
+Raw motion says *that* something changed, not *what*. It is the cheap signal
+that tells the face and object models when to look; what the robot hears
+about movement comes from the tracks, and from §10's unexplained motion.
 
 ---
 
@@ -328,6 +335,9 @@ flowchart LR
   Pi 4 core, so both look only after motion, once a second while following
   something, and every 5 s regardless — at most 3 (faces) and 1 (objects)
   times a second, at low priority, so Raneen's audio always wins.
+- **Moving, with a speed.** A track's `moved` is sent only when it really
+  moved (2° or more), with its velocity: *person 1 going left at 12°/s*.
+  Something still says nothing between `appeared` and `disappeared`.
 - **Two nodes, not one or three.** No common detector finds faces (COCO has
   *person*, not *face*), so faces and objects are separate models. Face ID
   lives with face detection because it needs that frame's landmarks; a
@@ -336,7 +346,33 @@ flowchart LR
 
 ---
 
-## 10. How it is tested without a camera
+## 10. Motion with a name, and motion without one
+
+`basar-attention` joins the motion regions with the tracks the faces and
+objects nodes are following (AD-14):
+
+```mermaid
+flowchart LR
+    MOT["motion<br/><i>regions</i>"] --> ATT["<b>attention</b>"]
+    FACE["faces<br/><i>tracks</i>"] --> ATT
+    OBJ["objects<br/><i>tracks</i>"] --> ATT
+    ATT -- "region over a known track" --> IGN["already said:<br/><i>that track's moved,<br/>with its speed</i>"]
+    ATT -- "region over nothing known" --> UNX["<b>unexplained_motion</b><br/><i>bearing, and the edge of<br/>the view it touches</i>"]
+    UNX --> ROBOT["the robot core<br/><i>turn to look (planned)</i>"]
+```
+
+- Motion over person 1 is person 1 moving — reported on their track.
+- Motion over nothing known — at the edge of the view, too small or too quick
+  to recognise — is *unexplained*: the thing a robot should turn towards. Once
+  it is in view, faces or objects name it and it becomes a track.
+- At most once a second per place, so a fluttering curtain is one line a
+  second, not fifteen.
+- With a body, the robot's own turning will make every pixel move; a "the
+  body is moving" input will quiet motion then (planned).
+
+---
+
+## 11. How it is tested without a camera
 
 ```mermaid
 flowchart LR
@@ -373,7 +409,7 @@ harness is never only tested against itself.
 
 ---
 
-## 11. On pi-bot
+## 12. On pi-bot
 
 The laptop is for development; Basar runs on the Pi, beside Raneen.
 
@@ -406,7 +442,7 @@ network with no login (AD-2, amended); remove the `webwatch` node from
 
 ---
 
-## 12. Watching it
+## 13. Watching it
 
 ```bash
 tools/setup.sh                            # once: .venv with dora's Python side
@@ -473,7 +509,7 @@ subscriber has finished connecting, so a watcher started late misses
 
 ---
 
-## 13. Where to find things
+## 14. Where to find things
 
 | You want to… | Look at |
 | --- | --- |
@@ -485,6 +521,7 @@ subscriber has finished connecting, so a watcher started late misses
 | change how motion is found | `crates/basar/src/motion.rs` (the double's copy is `protocol/doubles/motion.py`) |
 | change face / object detection | `crates/basar/src/models.rs`, `bin/basar-faces.rs`, `bin/basar-objects.rs`, `bin/analyser.rs` (the shared loop) |
 | change how things are followed | `crates/basar/src/track.rs`; when model nodes look: `gate.rs` |
+| change which motion is unexplained | `crates/basar/src/attention.rs`, `bin/basar-attention.rs` |
 | add an analyser | a new node — `crates/basar/src/bin/` or `nodes/` — and its edges in a dataflow |
 | test an analyser | `protocol/run-suite.sh <analyser>` |
 | see what a running dataflow sees | http://127.0.0.1:8095 — `nodes/webwatch.py` (+ `webwatch.html`) |

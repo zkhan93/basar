@@ -17,7 +17,7 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 HOST="${1:-pi-bot}"
 DORA=1.1.0
 BIN="$REPO/crates/basar/target/pi"
-for b in basar-camera-libcamera basar-motion basar-faces basar-objects basar-zmq-bridge; do
+for b in basar-attention basar-camera-libcamera basar-motion basar-faces basar-objects basar-zmq-bridge; do
   [ -x "$BIN/$b" ] || { echo "no $BIN/$b — run tools/build-nodes.sh --pi first"; exit 2; }
 done
 for m in yunet-2023mar-dynamic.onnx sface-2021dec.onnx nanodet-plus-m-320.onnx; do

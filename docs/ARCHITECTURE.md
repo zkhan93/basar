@@ -33,6 +33,7 @@ ANALYSER NODES — own turning pixels into facts, one node each
   basar-motion (Rust)            what changed, and in which direction
   basar-faces (Rust + ONNX)      faces followed over time, fingerprinted (AD-13)
   basar-objects (Rust + ONNX)    80 COCO objects followed over time (AD-13)
+  basar-attention (Rust)         motion joined with tracks: what moved, unnamed (AD-14)
   descriptions                    (later; heavy ones on the laptop GPU)
   camera.json: what the pixels mean in the world (AD-6)
 
@@ -251,8 +252,12 @@ Each step ends with something that runs, the way Raneen's direction work did.
    at 3 and 1 looks a second; `appeared` / `moved` / `disappeared` /
    `fingerprint` events; the web view draws every live track. Both pass the
    contract cases; accuracy is checked live until there are fixture photos.
-   Still to come: crops of new faces, and Mirage-style descriptions on
-   demand (on the laptop if the Pi is too slow).
+   Then (AD-14): tracks report `moved` only on real movement, with velocity;
+   motion comes in separate regions; `basar-attention` publishes
+   `unexplained_motion` — what moved that nothing known explains, with the
+   edge of the view it touches. Still to come: crops of new faces, and
+   Mirage-style descriptions on demand (on the laptop if the Pi is too
+   slow).
 5. **Pi camera node.** *Done 2026-11-30* — `basar-camera-libcamera` (AD-12):
    `libcamera-vid` I420 → RGB24 → `frame`, cross-built for the Pi
    (`tools/build-nodes.sh --pi`), installed by `tools/deploy-pi.sh` as
@@ -287,6 +292,10 @@ Each step ends with something that runs, the way Raneen's direction work did.
   answer may teach a profile. Remembering who someone *is* belongs to the
   robot core; Basar publishes the face, its bearing, a fingerprint and a
   crop.
+- **Motion while the robot moves.** Once Basar is on a body that turns and
+  drives, every pixel changes when it does. The motion node needs a "the
+  body is moving" input to stay quiet then, and later to subtract the
+  body's own motion (AD-14).
 - **One watcher for hearing and sight** (decided 2026-11-30: wait). A solid
   watcher showing Raneen and Basar together — what was heard, from where,
   beside what was seen — is wanted, and will be built once Raneen is a dora

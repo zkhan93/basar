@@ -1,4 +1,4 @@
-# Basar on pi-bot: the camera, motion, faces, objects, the ZeroMQ bridge and the
+# Basar on pi-bot: camera, motion, faces, objects, attention, the ZeroMQ bridge, the
 # web view. What basar.service runs. Paths are the Pi's install layout
 # (~/basar, by tools/deploy-pi.sh), not the repo's: this file only runs on
 # the Pi.
@@ -60,6 +60,18 @@ nodes:
     restart_policy: on-failure
     max_restarts: 5
 
+  # Motion joined with tracks: what moved that nothing known explains (§3.4).
+  - id: attention
+    path: ../bin/basar-attention
+    args: --camera ../cameras/pi-bot-imx708-wide.json
+    inputs:
+      motion: motion/event
+      faces: faces/event
+      objects: objects/event
+    outputs: [event]
+    restart_policy: on-failure
+    max_restarts: 5
+
   - id: bridge
     path: ../bin/basar-zmq-bridge
     # Every interface, like Raneen's 5555: facts only, no pixels (AD-2).
@@ -69,6 +81,7 @@ nodes:
       motion: motion/event
       faces: faces/event
       objects: objects/event
+      attention: attention/event
 
   # The web view: the live frame with detections, recent events with their
   # frames, http://192.168.1.104:8095. Part of the service by the user's
@@ -86,4 +99,4 @@ nodes:
       motion: motion/event
       faces: faces/event
       objects: objects/event
-
+      attention: attention/event

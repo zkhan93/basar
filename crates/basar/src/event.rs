@@ -8,6 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 
+#[derive(Debug)]
 pub enum Event {
     Ready {
         resolution: [u16; 2],
@@ -20,6 +21,18 @@ pub enum Event {
         azimuth: f64,
         elevation: f64,
         amount: f64,
+        /// The separate moving areas, largest first; the fields above are
+        /// their union.
+        regions: Vec<MotionRegion>,
+    },
+    /// Motion that overlaps nothing the faces or objects nodes are
+    /// following: something moved that Basar cannot name (yet).
+    Unexplained {
+        captured_ns: u64,
+        region: MotionRegion,
+        /// "left" / "right" / "top" / "bottom" if the region touches that
+        /// edge of the view: the thing may be mostly outside it.
+        edge: Option<&'static str>,
     },
     /// A track became real, or is worth reporting again (§3.2).
     Appeared(Sighting),
@@ -47,6 +60,16 @@ pub enum Event {
     Bye,
 }
 
+/// One moving area: box 0–1 of the image, its centre's bearing, how much
+/// of the image it is.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MotionRegion {
+    pub bbox: [f64; 4],
+    pub azimuth: f64,
+    pub elevation: f64,
+    pub amount: f64,
+}
+
 /// A track at one moment: what `appeared` and `moved` carry. `bbox` is 0–1
 /// of the image, like motion's.
 #[derive(Debug, Clone, PartialEq)]
@@ -58,6 +81,9 @@ pub struct Sighting {
     pub bbox: [f64; 4],
     pub azimuth: f64,
     pub elevation: f64,
+    /// `moved` only: (azimuth, elevation) degrees a second. Positive azimuth
+    /// is turning left, positive elevation is rising (AD-9).
+    pub velocity: Option<(f64, f64)>,
 }
 
 /// The `health` event's body (§3.2); counters are since the node started.
@@ -93,6 +119,7 @@ impl Event {
                 azimuth,
                 elevation,
                 amount,
+                regions,
             } => (
                 "motion",
                 json!({
@@ -101,8 +128,19 @@ impl Event {
                     "azimuth": round1(*azimuth),
                     "elevation": round1(*elevation),
                     "amount": round4(*amount),
+                    "regions": regions.iter().map(region).collect::<Vec<_>>(),
                 }),
             ),
+            Event::Unexplained {
+                captured_ns,
+                region: r,
+                edge,
+            } => {
+                let mut body = region(r);
+                body["captured_ns"] = json!(captured_ns);
+                body["edge"] = json!(edge);
+                ("unexplained_motion", body)
+            }
             Event::Appeared(s) => ("appeared", sighting(s)),
             Event::Moved(s) => ("moved", sighting(s)),
             Event::Disappeared {
@@ -164,12 +202,23 @@ impl Event {
     }
 }
 
-fn sighting(s: &Sighting) -> Value {
+fn region(r: &MotionRegion) -> Value {
     json!({
+        "box": r.bbox.map(round4), "azimuth": round1(r.azimuth),
+        "elevation": round1(r.elevation), "amount": round4(r.amount),
+    })
+}
+
+fn sighting(s: &Sighting) -> Value {
+    let mut v = json!({
         "captured_ns": s.captured_ns, "track": s.track, "label": s.label,
         "confidence": round4(s.confidence as f64), "box": s.bbox.map(round4),
         "azimuth": round1(s.azimuth), "elevation": round1(s.elevation),
-    })
+    });
+    if let Some((az, el)) = s.velocity {
+        v["velocity_dps"] = json!([round1(az), round1(el)]);
+    }
+    v
 }
 
 fn round1(x: f64) -> f64 {
@@ -222,6 +271,7 @@ mod tests {
             azimuth: 12.345,
             elevation: -3.06,
             amount: 0.012345,
+            regions: vec![],
         };
         let v: Value = serde_json::from_str(&m.encode(&from())).unwrap();
         assert_eq!(v["type"], "motion");
@@ -261,6 +311,7 @@ mod tests {
             bbox: [0.1, 0.2, 0.3, 0.4],
             azimuth: 12.34,
             elevation: -1.06,
+            velocity: None,
         });
         let v: Value = serde_json::from_str(&e.encode(&from())).unwrap();
         assert_eq!(

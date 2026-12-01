@@ -19,6 +19,10 @@ name = "basar-motion"
 path = "src/bin/basar-motion.rs"
 
 [[bin]]
+name = "basar-attention"
+path = "src/bin/basar-attention.rs"
+
+[[bin]]
 name = "basar-camera-libcamera"
 path = "src/bin/basar-camera-libcamera.rs"
 
@@ -51,6 +55,10 @@ ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "
 libc = "0.2"
 
 [profile.release]
-lto = true
-codegen-units = 1
+# Thin, not fat, LTO, with the default codegen units: fat LTO over one unit
+# optimises all of dora and zenoh in a single pass, and linking even one
+# node then needed more than the 4 GB the build rules allow (CLAUDE.md) —
+# it was killed. Thin LTO keeps most of the gain, links in parallel pieces,
+# and fits.
+lto = "thin"
 strip = true

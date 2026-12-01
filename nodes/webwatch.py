@@ -48,7 +48,8 @@ BOX_FRESH_NS = 300_000_000  # a box is drawn on the live view for 0.3 s
 # This node's own frame input is queue_size 1 too, so it may have skipped the
 # very frame an event names; the nearest one within this is shown instead.
 NEAREST_NS = 150_000_000
-MOTION, FACE, OBJECT = (255, 196, 0), (80, 200, 255), (120, 255, 120)
+MOTION, FACE, OBJECT, UNKNOWN = (255, 196, 0), (80, 200, 255), (120, 255, 120), (255, 70, 70)
+UNEXPLAINED_FRESH_NS = 1_000_000_000  # unexplained motion stays drawn for 1 s
 TRACK_EVENTS = {"appeared", "moved"}  # a live track's latest box, kept until it disappears
 
 
@@ -56,9 +57,12 @@ TRACK_EVENTS = {"appeared", "moved"}  # a live track's latest box, kept until it
 
 
 class Policy:
-    """Which events go into the history. Motion arrives for every frame, so
-    by default only its start, big moves and its end are kept — the same
-    summary basar-watch prints. Health goes to the status panel instead."""
+    """Which events go into the history: tracks appearing and disappearing,
+    unexplained motion, errors and lifecycle. Raw motion stays out by default
+    (`off`): it says pixels changed, not what moved — the tracks and
+    unexplained motion say that (protocol §3.4). `summary` keeps its start,
+    big moves and end, as basar-watch prints; `all` keeps every one. Health
+    goes to the status bar; `moved` and fingerprints to the live view."""
 
     def __init__(self, motion: str = "summary"):
         self.motion = motion
@@ -74,6 +78,8 @@ class Policy:
             return ""
         self.last_motion_ns = time.monotonic_ns()
         az = float(e.get("azimuth", 0.0))
+        if self.motion == "off":
+            return None
         if self.motion == "all":
             return ""
         if self.moving_at is None:
@@ -120,12 +126,17 @@ def draw(
         x0, y0, x1, y1 = box[0] * W, box[1] * H, box[2] * W, box[3] * H
         colour = colour_of(e)
         pen.rectangle([x0, y0, x1 - 1, y1 - 1], outline=colour, width=max(2, round(2 * scale)))
-        if not labels:
+        if not labels or (e.get("type") == "motion" and "azimuth" not in e):
             continue
         name = e.get("label") or e.get("type")
+        if e.get("type") == "unexplained_motion":
+            name = "?" + (f" at {e['edge']} edge" if e.get("edge") else "")
         if "track" in e:
             name = f"{name} {e['track']}"
         label = f"{name} {side(float(e.get('azimuth', 0)))}"
+        speed = e.get("velocity_dps")
+        if speed and abs(speed[0]) >= 1:
+            label += f" {'<' if speed[0] > 0 else '>'} {abs(speed[0]):.0f}°/s"
         ty = y0 - 12 if y0 >= 12 else y1 + 2
         pen.rectangle([x0, ty, x0 + 6 * len(label) + 4, ty + 11], fill=(0, 0, 0))
         pen.text((x0 + 2, ty), label, fill=colour)
@@ -144,6 +155,8 @@ def nearest(frames, captured_ns: int | None, within_ns: int = NEAREST_NS):
 def colour_of(e: dict) -> tuple[int, int, int]:
     if e.get("type") == "motion":
         return MOTION
+    if e.get("type") == "unexplained_motion":
+        return UNKNOWN
     return FACE if e.get("label") == "face" else OBJECT
 
 
@@ -163,6 +176,7 @@ class Watch:
         self.recent: deque[tuple[int, np.ndarray]] = deque(maxlen=RECENT_FRAMES)
         self.boxes: list[dict] = []  # the latest motion box per node, for the live view
         self.tracks: dict[tuple, dict] = {}  # (node, track) → its latest appeared/moved
+        self.unexplained: list[dict] = []  # recent unexplained_motion, for the live view
         self.history: deque[dict] = deque(maxlen=history)
         self.thumbs: dict[int, bytes] = {}
         self.health: dict[str, dict] = {}
@@ -192,7 +206,18 @@ class Watch:
             elif kind == "disappeared":
                 self.tracks.pop((e.get("node"), e.get("track")), None)
             elif kind == "motion":
-                self.boxes = [b for b in self.boxes if b.get("node") != e.get("node")] + [e]
+                # Each separate region, unlabelled: raw motion is context.
+                regions = e.get("regions") or [e]
+                self.boxes = [
+                    {"type": "motion", "box": r["box"], "captured_ns": e.get("captured_ns", 0)}
+                    for r in regions
+                ]
+            elif kind == "unexplained_motion":
+                self.unexplained = [
+                    u
+                    for u in self.unexplained
+                    if e.get("captured_ns", 0) - u.get("captured_ns", 0) < UNEXPLAINED_FRESH_NS
+                ] + [e]
             note = self.policy.keep(e)
             if note is not None:
                 self.record(e, note)
@@ -236,6 +261,11 @@ class Watch:
                 return self.live_cache
             boxes = [b for b in self.boxes if abs(ns - b.get("captured_ns", 0)) < BOX_FRESH_NS]
             boxes += list(self.tracks.values())  # tracks stay drawn until they disappear
+            boxes += [
+                u
+                for u in self.unexplained
+                if abs(ns - u.get("captured_ns", 0)) < UNEXPLAINED_FRESH_NS
+            ]
         data = jpeg(draw(image, boxes))
         with self.lock:
             self.live_cache = (seq, data)
@@ -338,7 +368,7 @@ def main() -> int:
     p.add_argument("--port", type=int, default=8095)
     p.add_argument("--history", type=int, default=60, help="entries kept, with their frames")
     p.add_argument("--fps", type=float, default=10.0, help="live view rate cap")
-    p.add_argument("--motion", choices=["summary", "all"], default="summary")
+    p.add_argument("--motion", choices=["off", "summary", "all"], default="off")
     args = p.parse_args()
 
     from dora import Node  # here, so the pure parts import without dora

@@ -41,8 +41,9 @@ in [docs/DECISIONS.md](docs/DECISIONS.md), before moving any boundary.**
 
 ```bash
 tools/setup.sh                            # once: .venv (dora-rs, pyarrow, numpy, pyzmq, pytest); dora CLI on PATH
-tools/build-nodes.sh                      # fmt, clippy, tests, release build of the Rust nodes (Docker toolchain)
-cargo test --release --manifest-path crates/basar/Cargo.toml   # if Rust is installed
+tools/build-nodes.sh                      # fmt, clippy, tests, release build — native Rust, 2 jobs, 4 GB scope
+tools/build-nodes.sh --pi                 # the Pi's build, in Docker (bookworm, the Pi's glibc)
+cd crates/basar && CARGO_BUILD_JOBS=2 cargo check   # just verify it compiles
 ./protocol/run-suite.sh                   # every case, the Python double
 ./protocol/run-suite.sh crates/basar/target/release/basar-motion   # every case, the Rust analyser
 .venv/bin/python -m pytest -q protocol/tests                     # bearings, scenes, dataflow rules
@@ -78,3 +79,14 @@ the dataflow YAML, not calls in code.
 - Where things go: a node that runs in a dataflow → `crates/basar/src/bin/`
   (Rust) or `nodes/` (Python); a dataflow → `dataflows/`; has a pass/fail →
   `protocol/`; a person reads its output → `tools/`.
+
+## Build & Test Rules
+- Never run unrestricted `cargo build` or `cargo test`.
+- Always limit build parallelism using `CARGO_BUILD_JOBS=2` (e.g., `CARGO_BUILD_JOBS=2 cargo check`).
+- Prefer `cargo check` over `cargo build` when verifying code changes unless a compiled binary is strictly required.
+- Wrap heavy builds in a memory-capped scope: `systemd-run --user --scope -p MemoryMax=4G cargo build`.
+- `tools/build-nodes.sh` follows these: natively it runs cargo in a `systemd-run --user`
+  scope capped at 4 GB with 2 jobs; the Pi build runs in Docker, where a scope would cap only
+  the docker client, so it uses `--memory 4g` and `CARGO_BUILD_JOBS=2` instead. Release
+  builds use thin LTO: fat LTO over dora needed more than 4 GB to link one node.
+- Rust is pinned to the Docker images' version by `crates/basar/rust-toolchain.toml`.

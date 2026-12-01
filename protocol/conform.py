@@ -273,6 +273,16 @@ def check(args, cam: Camera, code, truth_file: Path, events_file: Path) -> list[
             continue
         if not (0 <= x0 <= x1 <= 1 and 0 <= y0 <= y1 <= 1 and 0 < amount <= 1):
             failures.append(f"motion box/amount out of range: box={e['box']} amount={amount}")
+        regions = e.get("regions")
+        if not isinstance(regions, list) or not regions:
+            failures.append(f"motion lacks its regions: {e}")
+        else:
+            for r in regions:
+                rx0, ry0, rx1, ry1 = r["box"]
+                inside = x0 <= rx0 <= rx1 <= x1 and y0 <= ry0 <= ry1 <= y1
+                if not inside or not 0 < r["amount"] <= amount + 1e-9:
+                    failures.append(f"a motion region is not inside the union: {r} in {e['box']}")
+                    break
         # The nearest object, by azimuth, is the one this is about.
         true = min((bearing(cam, u, v) for _id, u, v in placed), key=lambda t: angle_gap(t[0], az))
         worst_az = max(worst_az, angle_gap(true[0], az))

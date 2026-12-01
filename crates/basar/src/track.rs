@@ -10,8 +10,11 @@
 //!   it overlaps most (IoU ≥ 0.3), greedily, best overlap first;
 //! - **settling**: a track is announced (`Appeared`) only once seen 3 times —
 //!   one-frame false positives never reach the robot;
-//! - **reporting**: a settled track is re-announced (`Moved`) when its
-//!   bearing has changed by 2° or more, or every 2 s as a heartbeat;
+//! - **reporting**: a settled track is re-announced (`Moved`) only when it
+//!   has really moved — its bearing changed by 2° or more since it was last
+//!   reported — with its velocity in degrees a second. Something still says
+//!   nothing between `Appeared` and `Disappeared` (an earlier version sent a
+//!   heartbeat every 2 s, which made "moved" mean "still here" too);
 //! - **losing**: a settled track is `Disappeared` after 3 analyses in a row
 //!   without it *and* 1.5 s; an unsettled one is dropped silently.
 //!
@@ -32,7 +35,12 @@ pub enum Change {
     /// A track became real; the index is the detection it matched.
     Appeared { track: u64, detection: usize },
     /// A real track is worth reporting again.
-    Moved { track: u64, detection: usize },
+    /// …with its velocity, (azimuth, elevation) degrees a second, smoothed.
+    Moved {
+        track: u64,
+        detection: usize,
+        velocity: (f64, f64),
+    },
     /// A real track is gone; where it was last, and for how long it lived.
     Disappeared {
         track: u64,
@@ -45,7 +53,9 @@ pub enum Change {
 const MATCH_IOU: f64 = 0.3;
 const SETTLE_HITS: u32 = 3;
 const REPORT_DEG: f64 = 2.0;
-const HEARTBEAT_S: f64 = 2.0;
+/// Weight of the newest sighting in the smoothed velocity: half, so one
+/// jittery box does not read as a sprint.
+const VELOCITY_SMOOTHING: f64 = 0.5;
 const LOST_MISSES: u32 = 3;
 const LOST_S: f64 = 1.5;
 const UNSETTLED_MISSES: u32 = 2;
@@ -60,8 +70,10 @@ struct Track {
     settled: bool,
     first_seen: f64,
     last_seen: f64,
-    reported_at: f64,
     reported_bearing: (f64, f64),
+    /// Bearing at the last sighting, and the smoothed velocity since.
+    seen_bearing: (f64, f64),
+    velocity: (f64, f64),
 }
 
 #[derive(Default)]
@@ -119,15 +131,27 @@ impl Tracker {
             used_t[ti] = true;
             used_d[di] = true;
             let track = &mut self.tracks[ti];
+            let now = bearing(&detections[di].bbox);
+            let dt = t - track.last_seen;
+            if dt > 0.0 {
+                let k = VELOCITY_SMOOTHING;
+                let inst = (
+                    (now.0 - track.seen_bearing.0) / dt,
+                    (now.1 - track.seen_bearing.1) / dt,
+                );
+                track.velocity = (
+                    k * inst.0 + (1.0 - k) * track.velocity.0,
+                    k * inst.1 + (1.0 - k) * track.velocity.1,
+                );
+            }
             track.bbox = detections[di].bbox;
             track.hits += 1;
             track.misses = 0;
             track.last_seen = t;
+            track.seen_bearing = now;
             track_of[di] = track.id;
-            let now = bearing(&track.bbox);
             if !track.settled && track.hits >= SETTLE_HITS {
                 track.settled = true;
-                track.reported_at = t;
                 track.reported_bearing = now;
                 changes.push(Change::Appeared {
                     track: track.id,
@@ -135,13 +159,12 @@ impl Tracker {
                 });
             } else if track.settled {
                 let (a0, e0) = track.reported_bearing;
-                let turned = (now.0 - a0).abs().max((now.1 - e0).abs()) >= REPORT_DEG;
-                if turned || t - track.reported_at >= HEARTBEAT_S {
-                    track.reported_at = t;
+                if (now.0 - a0).abs().max((now.1 - e0).abs()) >= REPORT_DEG {
                     track.reported_bearing = now;
                     changes.push(Change::Moved {
                         track: track.id,
                         detection: di,
+                        velocity: track.velocity,
                     });
                 }
             }
@@ -183,8 +206,9 @@ impl Tracker {
                     settled: false,
                     first_seen: t,
                     last_seen: t,
-                    reported_at: t,
                     reported_bearing: bearing(&d.bbox),
+                    seen_bearing: bearing(&d.bbox),
+                    velocity: (0.0, 0.0),
                 });
             }
         }
@@ -250,7 +274,7 @@ mod tests {
     }
 
     #[test]
-    fn moved_on_a_turn_or_a_heartbeat_not_every_frame() {
+    fn moved_only_when_it_really_moves_and_never_as_a_heartbeat() {
         let mut t = Tracker::new();
         for i in 0..3 {
             t.update(&[det(0.0)], i as f64 * 0.1, by_x);
@@ -261,12 +285,32 @@ mod tests {
             t.update(&[det(3.0)], 0.5, by_x).1[..],
             [Change::Moved { .. }]
         ));
-        // Still for 2 s: a heartbeat.
-        assert!(t.update(&[det(3.0)], 1.0, by_x).1.is_empty());
-        assert!(matches!(
-            t.update(&[det(3.0)], 2.6, by_x).1[..],
-            [Change::Moved { .. }]
-        ));
+        // Still for ten seconds: nothing to say.
+        for i in 1..=10 {
+            assert!(t.update(&[det(3.0)], 0.5 + i as f64, by_x).1.is_empty());
+        }
+    }
+
+    #[test]
+    fn velocity_is_degrees_a_second_and_its_sign_is_the_direction() {
+        let mut t = Tracker::new();
+        // Moving +10°/s (to the left, in the robot's frame), 0.1 s apart.
+        let mut moves = Vec::new();
+        for i in 0..8 {
+            moves.extend(t.update(&[det(i as f64)], i as f64 * 0.1, by_x).1);
+        }
+        // Reported every 2°; the last report's velocity has settled near 10.
+        match moves
+            .iter()
+            .rev()
+            .find(|c| matches!(c, Change::Moved { .. }))
+        {
+            Some(Change::Moved { velocity, .. }) => {
+                assert!((velocity.0 - 10.0).abs() < 1.0, "{velocity:?}");
+                assert!(velocity.1.abs() < 1e-9);
+            }
+            other => panic!("expected a move, got {other:?}"),
+        }
     }
 
     #[test]

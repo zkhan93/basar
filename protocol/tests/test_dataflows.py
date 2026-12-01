@@ -49,3 +49,19 @@ def test_one_camera_node_per_dataflow(path):
     flow = yaml.safe_load(path.read_text())
     cameras = [n["id"] for n in flow["nodes"] if "frame" in (n.get("outputs") or [])]
     assert len(cameras) == 1, f"{path.name}: frame producers {cameras} (AD-1: one camera node)"
+
+
+@pytest.mark.parametrize("path", DATAFLOWS, ids=lambda p: p.name)
+def test_every_input_comes_from_another_node_that_exists(path):
+    flow = yaml.safe_load(path.read_text())
+    outputs = {n["id"]: set(n.get("outputs") or []) for n in flow["nodes"]}
+    for node in flow["nodes"]:
+        for name, spec in (node.get("inputs") or {}).items():
+            source = spec if isinstance(spec, str) else spec.get("source", "")
+            if source.startswith("dora/"):
+                continue  # a timer
+            producer, _, output = source.partition("/")
+            assert producer != node["id"], f"{path.name}: {node['id']}.{name} reads its own output"
+            assert output in outputs.get(producer, set()), (
+                f"{path.name}: {node['id']}.{name} reads {source}, which no node outputs"
+            )

@@ -25,8 +25,15 @@ pub fn events(
     changes
         .iter()
         .map(|change| match change {
-            Change::Appeared { track, detection } | Change::Moved { track, detection } => {
+            Change::Appeared { track, detection }
+            | Change::Moved {
+                track, detection, ..
+            } => {
                 let d = &detections[*detection];
+                let velocity = match change {
+                    Change::Moved { velocity, .. } => Some(*velocity),
+                    _ => None,
+                };
                 let (bbox, azimuth, elevation) = place(camera, &d.bbox);
                 let s = Sighting {
                     captured_ns,
@@ -36,6 +43,7 @@ pub fn events(
                     bbox,
                     azimuth,
                     elevation,
+                    velocity,
                 };
                 if matches!(change, Change::Appeared { .. }) {
                     Event::Appeared(s)

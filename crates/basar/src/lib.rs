@@ -9,6 +9,7 @@
 //!
 //! | module | idea |
 //! | --- | --- |
+//! | [`attention`] | motion joined with tracks: the moving regions nothing known explains |
 //! | [`camera`] | the camera, as data: `camera.json`, and pixel → bearing (AD-6, AD-9) |
 //! | [`frame`] | what a frame must be, checked against the camera (AD-3) |
 //! | [`motion`] | the motion analyser: frame differencing → `motion` with a bearing |
@@ -24,6 +25,7 @@
 //!
 //! The binaries in `src/bin/` are the nodes; each is a plain loop (AD-11).
 
+pub mod attention;
 pub mod camera;
 pub mod event;
 pub mod frame;

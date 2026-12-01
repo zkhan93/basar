@@ -122,9 +122,10 @@ have `captured_ns`: the capture time of the frame the fact was computed from.
 | `type` | When | Keys |
 | --- | --- | --- |
 | `ready` | once, when the node has read its configuration | `protocol: 2`, `resolution: [w, h]` |
-| `motion` | an analysed frame differs from the previous analysed one | `captured_ns`, `box`, `azimuth`, `elevation`, `amount` |
+| `motion` | an analysed frame differs from the previous analysed one | `captured_ns`, `box`, `azimuth`, `elevation`, `amount` (of the union), `regions` |
 | `appeared` | a track has been seen often enough to be real (AD-7) | `captured_ns`, `track`, `label`, `confidence`, `box`, `azimuth`, `elevation` |
-| `moved` | a live track's bearing changed by 2° or more since it was last reported, or 2 s have passed | the same keys as `appeared` |
+| `moved` | a live track really moved: its bearing changed by 2° or more since it was last reported. Never a heartbeat — something still says nothing between `appeared` and `disappeared` | the keys of `appeared`, and `velocity_dps` |
+| `unexplained_motion` | motion over nothing the faces or objects nodes are following (§3.4); once a second at most per place | `captured_ns`, `box`, `azimuth`, `elevation`, `amount`, `edge` |
 | `disappeared` | a track has not been seen for its timeout | `track`, `label`, `box`, `azimuth`, `elevation` (where it was last), `seen_s` |
 | `fingerprint` | the faces node embedded a face: when its track appears, then every 5 s | `captured_ns`, `track`, `model`, `vector` (unit length), `face_px` |
 | `health` | every 2 s, and once just before `bye` | `frames_received`, `frames_skipped`, `latency_ms: {p50, max}` (capture → event, over the period; `null` if no event); analysers that look only sometimes add `frames_analysed` |
@@ -136,6 +137,13 @@ have `captured_ns`: the capture time of the frame the fact was computed from.
 - `azimuth`, `elevation`: degrees, of the **centre of `box`**, in the robot's
   frame (§5.2). Rounded to 0.1.
 - `amount`: the fraction of the image that changed, 0–1.
+- `regions`: the separate moving areas, largest first, at most 8 — two people
+  moving apart are two regions, not one box between them. Each has `box`,
+  `azimuth`, `elevation` and `amount`; the top-level ones are their union.
+- `velocity_dps`: `[azimuth, elevation]` in degrees a second, smoothed —
+  positive azimuth is moving left, positive elevation rising (AD-9).
+- `edge`: `"left"`, `"right"`, `"top"` or `"bottom"` when the region touches
+  that side of the view (the thing may be mostly outside it), else `null`.
 - `track`: an integer, unique per node for the node's lifetime — `(node,
   track)` names one thing. `label`: `"face"` from the faces node; one of the
   80 COCO names (`"person"`, `"cup"`, `"tv"` …) from the objects node.
@@ -164,7 +172,27 @@ sitting still is still followed. Without it, they analyse whenever they are
 free. Track timeouts count only time spent looking: a track is not lost
 because nobody looked.
 
-### 3.4 Planned
+### 3.4 Motion with a name, and motion without one
+
+Raw `motion` says pixels changed; on its own it cannot say *what* moved. The
+`attention` node joins it with the tracks the faces and objects nodes are
+following. A motion region that overlaps a live track (by 20% of the smaller
+box) is that track moving, and is already on the track as `moved` with its
+velocity. A region that overlaps nothing known is published as
+`unexplained_motion`: something moved that Basar cannot name yet — often at
+the edge of the view, or too small or too quick to recognise. That is what a
+robot body would turn towards; once it is in view, faces or objects name it.
+
+So the robot listens to **tracks and unexplained motion**; raw `motion`
+stays on the dataflow as the cheap signal that tells the model nodes when to
+look, and for the web view.
+
+When the robot itself moves, every pixel changes and all of it looks like
+motion. A "the body is moving" input will be needed to quiet the motion
+node then (and later, to subtract the body's own turn) — planned with the
+body, not before.
+
+### 3.5 Planned
 
 Crops of new faces as their own output (JPEG, per track, never a stream —
 AD-2), for an enrolment view. Detection-accuracy conformance cases, which

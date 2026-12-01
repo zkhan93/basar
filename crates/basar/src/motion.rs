@@ -53,7 +53,24 @@ pub struct Change {
     pub y1: f64,
     /// Changed samples / all samples, 0–1.
     pub amount: f64,
+    /// The separate moving areas inside the box above, largest first — two
+    /// people moving apart are two regions, not one box between them. Each
+    /// has the same five fields; the box above is their union.
+    pub regions: Vec<Region>,
 }
+
+/// One connected moving area, in pixels.
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub struct Region {
+    pub x0: f64,
+    pub y0: f64,
+    pub x1: f64,
+    pub y1: f64,
+    pub amount: f64,
+}
+
+/// At most this many regions per frame; the rest are the smallest.
+const MAX_REGIONS: usize = 8;
 
 impl Grid {
     pub fn new(width: u16, height: u16) -> Grid {
@@ -90,25 +107,84 @@ impl Grid {
     }
 
     /// The box around every changed sample, or `None` if too few changed.
+    /// The moving regions, and their union, or `None` if nothing moved.
+    ///
+    /// Changed samples are grouped into regions by touching (8 neighbours),
+    /// after growing each by one cell so that one moving thing whose middle
+    /// matches the background (a plain shirt) is still one region. A region
+    /// of fewer than `MIN_CHANGED` samples is noise.
     pub fn compare(&self, before: &Samples, after: &Samples) -> Option<Change> {
-        let (mut c0, mut r0, mut c1, mut r1) = (usize::MAX, usize::MAX, 0, 0);
-        let mut changed = 0;
-        for (i, (a, b)) in before.iter().zip(after).enumerate() {
-            if (0..3).any(|k| a[k].abs_diff(b[k]) > THRESHOLD) {
-                let (r, c) = (i / self.cols, i % self.cols);
-                (c0, r0, c1, r1) = (c0.min(c), r0.min(r), c1.max(c), r1.max(r));
-                changed += 1;
+        let (cols, rows) = (self.cols, self.rows);
+        let changed: Vec<bool> = before
+            .iter()
+            .zip(after)
+            .map(|(a, b)| (0..3).any(|k| a[k].abs_diff(b[k]) > THRESHOLD))
+            .collect();
+        let near = |i: usize| {
+            let (r, c) = ((i / cols) as isize, (i % cols) as isize);
+            (-1..=1).flat_map(move |dr| (-1..=1).map(move |dc| (r + dr, c + dc)))
+        };
+        let inside =
+            |r: isize, c: isize| r >= 0 && c >= 0 && (r as usize) < rows && (c as usize) < cols;
+        // Grow by one cell, then label the grown mask's connected parts.
+        let grown: Vec<bool> = (0..changed.len())
+            .map(|i| near(i).any(|(r, c)| inside(r, c) && changed[r as usize * cols + c as usize]))
+            .collect();
+        let mut label = vec![usize::MAX; changed.len()];
+        let mut regions = Vec::new();
+        for start in 0..changed.len() {
+            if !grown[start] || label[start] != usize::MAX {
+                continue;
             }
+            let id = regions.len();
+            let (mut c0, mut r0, mut c1, mut r1, mut n) = (usize::MAX, usize::MAX, 0, 0, 0);
+            let mut stack = vec![start];
+            label[start] = id;
+            while let Some(i) = stack.pop() {
+                if changed[i] {
+                    let (r, c) = (i / cols, i % cols);
+                    (c0, r0, c1, r1) = (c0.min(c), r0.min(r), c1.max(c), r1.max(r));
+                    n += 1;
+                }
+                for (r, c) in near(i) {
+                    if inside(r, c) {
+                        let j = r as usize * cols + c as usize;
+                        if grown[j] && label[j] == usize::MAX {
+                            label[j] = id;
+                            stack.push(j);
+                        }
+                    }
+                }
+            }
+            regions.push((n, c0, r0, c1, r1));
         }
-        if changed < MIN_CHANGED {
+        let total = after.len() as f64;
+        let mut kept: Vec<Region> = regions
+            .into_iter()
+            .filter(|&(n, ..)| n >= MIN_CHANGED)
+            .map(|(n, c0, r0, c1, r1)| Region {
+                x0: (c0 * STEP) as f64,
+                y0: (r0 * STEP) as f64,
+                x1: ((c1 + 1) * STEP).min(self.width) as f64,
+                y1: ((r1 + 1) * STEP).min(self.height) as f64,
+                amount: n as f64 / total,
+            })
+            .collect();
+        if kept.is_empty() {
             return None;
         }
+        kept.sort_by(|a, b| b.amount.total_cmp(&a.amount));
+        kept.truncate(MAX_REGIONS);
+        let fold = |f: fn(f64, f64) -> f64, g: fn(&Region) -> f64| {
+            kept.iter().map(g).reduce(f).expect("not empty")
+        };
         Some(Change {
-            x0: (c0 * STEP) as f64,
-            y0: (r0 * STEP) as f64,
-            x1: ((c1 + 1) * STEP).min(self.width) as f64,
-            y1: ((r1 + 1) * STEP).min(self.height) as f64,
-            amount: changed as f64 / after.len() as f64,
+            x0: fold(f64::min, |r| r.x0),
+            y0: fold(f64::min, |r| r.y0),
+            x1: fold(f64::max, |r| r.x1),
+            y1: fold(f64::max, |r| r.y1),
+            amount: kept.iter().map(|r| r.amount).sum(),
+            regions: kept,
         })
     }
 }
@@ -116,13 +192,30 @@ impl Grid {
 /// The `motion` event for a change seen in a frame captured at `captured_ns`.
 pub fn event(camera: &Camera, captured_ns: u64, c: &Change) -> Event {
     let (w, h) = (camera.width as f64, camera.height as f64);
-    let (azimuth, elevation) = camera.bearing((c.x0 + c.x1) / 2.0, (c.y0 + c.y1) / 2.0);
+    let place = |x0: f64, y0: f64, x1: f64, y1: f64| {
+        let (azimuth, elevation) = camera.bearing((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+        ([x0 / w, y0 / h, x1 / w, y1 / h], azimuth, elevation)
+    };
+    let (bbox, azimuth, elevation) = place(c.x0, c.y0, c.x1, c.y1);
     Event::Motion {
         captured_ns,
-        bbox: [c.x0 / w, c.y0 / h, c.x1 / w, c.y1 / h],
+        bbox,
         azimuth,
         elevation,
         amount: c.amount,
+        regions: c
+            .regions
+            .iter()
+            .map(|r| {
+                let (bbox, azimuth, elevation) = place(r.x0, r.y0, r.x1, r.y1);
+                crate::event::MotionRegion {
+                    bbox,
+                    azimuth,
+                    elevation,
+                    amount: r.amount,
+                }
+            })
+            .collect(),
     }
 }
 
@@ -230,6 +323,25 @@ mod tests {
     }
 
     #[test]
+    fn two_things_moving_apart_are_two_regions_in_one_box() {
+        // Squares appear at the far left and the far right of the frame.
+        let (a, mut b) = (image(None), image(Some((32, 200, 48))));
+        let right = image(Some((560, 200, 48)));
+        for (i, px) in right.chunks(3).enumerate() {
+            if px == RED {
+                b[i * 3..i * 3 + 3].copy_from_slice(&RED);
+            }
+        }
+        let g = Grid::new(W, H);
+        let c = g
+            .compare(&g.sample(&frame(&a)), &g.sample(&frame(&b)))
+            .unwrap();
+        assert_eq!(c.regions.len(), 2, "{:?}", c.regions);
+        assert_eq!((c.x0, c.x1), (32.0, 608.0), "the union spans both");
+        assert!(c.regions.iter().all(|r| r.x1 - r.x0 == 48.0));
+    }
+
+    #[test]
     fn the_event_carries_the_bearing_of_the_box_centre() {
         let camera = Camera::from_json(
             r#"{"id":"t","resolution":[640,480],
@@ -243,6 +355,13 @@ mod tests {
             x1: 240.0,
             y1: 260.0,
             amount: 0.01,
+            regions: vec![Region {
+                x0: 200.0,
+                y0: 220.0,
+                x1: 240.0,
+                y1: 260.0,
+                amount: 0.01,
+            }],
         };
         match event(&camera, 42, &c) {
             Event::Motion {
