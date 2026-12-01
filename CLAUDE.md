@@ -47,7 +47,8 @@ cargo test --release --manifest-path crates/basar/Cargo.toml   # if Rust is inst
 ./protocol/run-suite.sh crates/basar/target/release/basar-motion   # every case, the Rust analyser
 .venv/bin/python -m pytest -q protocol/tests                     # bearings, scenes, dataflow rules
 uvx ruff check protocol tools nodes && uvx ruff format --check protocol tools nodes
-dora run dataflows/play.yml  +  .venv/bin/python tools/basar-watch.py   # run it and watch it
+dora run dataflows/play.yml  +  http://127.0.0.1:8095 (web watcher)   # run it and watch it
+.venv/bin/python tools/basar-watch.py                                 # the same events, as text
 ```
 
 The library's modules map one-to-one onto the architecture (see the table at

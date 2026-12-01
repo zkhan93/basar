@@ -27,8 +27,9 @@ all as a dora dataflow. Faces are next.
 ```bash
 tools/setup.sh                            # once: .venv with dora's Python side (needs the dora CLI on PATH)
 tools/build-nodes.sh                      # build the Rust nodes (Docker; or cargo build --release)
-dora run dataflows/play.yml               # a test scene, the motion analyser, the ZeroMQ bridge
-.venv/bin/python tools/basar-watch.py     # in another terminal: what Basar reports
+dora run dataflows/play.yml               # a test scene, the motion analyser, the bridge, the web watcher
+open http://127.0.0.1:8095                # the live frame with detections, and recent events with their frames
+.venv/bin/python tools/basar-watch.py     # or, in another terminal: the events as text
 ./protocol/run-suite.sh                   # the conformance suite
 ```
 

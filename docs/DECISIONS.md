@@ -45,6 +45,13 @@ people") would make the robot's behaviour un-swappable.
 **Rejected.** Publishing every frame's detections: a consumer then has to
 rebuild tracking itself, and each one would do it differently.
 
+**Amended 2026-11-30.** One node may send pixels off the dataflow: the web
+watcher (`nodes/webwatch.py`), a debugging view that shows the live frame
+with detections drawn on it and recent events with their frames. It binds to
+localhost unless told otherwise, has no login, is only in the demo dataflow,
+and encodes nothing until a browser connects. The robot's own dataflow does
+not include it (AD-10). Facts on ZeroMQ are unchanged: no pixels there.
+
 ### AD-3 — One pixel format, fixed by the contract: RGB24
 
 Frames are packed RGB24, top row first, at a resolution declared at startup

@@ -42,6 +42,10 @@ BRIDGE NODE — basar-zmq-bridge
         ▼
 CONSUMERS — own what the facts are for
   the robot's brain · fusion with Raneen · a display · basar-watch
+
+VIEWER NODE — nodes/webwatch.py, demo and debugging only
+  frame + events → a web page on localhost:8095: the live frame with boxes,
+  recent events with the frame each was about (AD-2, amended)
 ```
 
 Three rules explain everything below. They are Raneen's, applied to light:
@@ -100,6 +104,16 @@ analyser adds a node and an edge, never a mode in an existing node.
 `basar-zmq-bridge` republishes every event it is wired to on ZeroMQ, byte for
 byte. Raneen, a future robot core and `tools/basar-watch.py` hear Basar there
 without being dora nodes.
+
+### Viewer node — for people, while debugging
+
+`nodes/webwatch.py` takes the camera's frames (newest only, like any
+reader) and the analysers' events, and serves a page on localhost: the live
+frame with every fresh detection boxed and labelled with its bearing, and a
+history of recent events, each with a thumbnail of the frame it was about.
+It is the one node that sends pixels anywhere, so it binds to localhost by
+default, is only in the demo dataflow, and costs nothing until a browser
+connects (about 6% of a core and 135 MB with one watching, on the laptop).
 
 ### Consumers — own what the facts are for
 

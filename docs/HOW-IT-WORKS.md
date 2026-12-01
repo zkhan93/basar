@@ -374,8 +374,42 @@ harness is never only tested against itself.
 ```bash
 tools/setup.sh                            # once: .venv with dora's Python side
 tools/build-nodes.sh                      # build the Rust nodes (Docker; or cargo build --release)
-dora run dataflows/play.yml               # terminal 1: scene → motion → bridge
-.venv/bin/python tools/basar-watch.py     # terminal 2: what Basar reports
+dora run dataflows/play.yml               # scene → motion → bridge, and the web watcher
+```
+
+### In a browser: what it sees
+
+Open **http://127.0.0.1:8095**. The web watcher is a node in the dataflow
+like any analyser — it takes the camera's frames and the analysers' events
+straight from dora — and serves one page:
+
+```mermaid
+flowchart LR
+    CAM["camera"] -- "frame (newest)" --> WW["webwatch node"]
+    MOT["motion"] -- "event" --> WW
+    WW -- "/stream: live JPEGs,<br/>fresh boxes drawn on" --> PAGE["browser"]
+    WW -- "/events: history<br/>and health, as they happen" --> PAGE
+    WW -- "/thumb/…: the frame<br/>each event was about" --> PAGE
+```
+
+- **Live view** — the newest frame, ~10 a second, with every detection from
+  the last 0.3 s boxed and labelled with its bearing.
+- **History** — the last 60 events worth keeping, newest first, each with a
+  thumbnail of the frame it names (by `captured_ns`). Motion is summarised as
+  in `basar-watch` — started, moved 15°, stopped — or `--motion all`. When
+  the watcher skipped the exact frame (its input keeps only the newest, too),
+  it shows the nearest one and says how far off it is.
+- **Health** — each node's frame rate, frames skipped and latency, at the top.
+
+It binds to localhost, and it is the one node that sends pixels anywhere, so
+it lives only in the demo dataflow (AD-2, amended). `--host 0.0.0.0` lets
+another machine on the LAN look — there is no login, so only on a network you
+trust.
+
+### In a terminal: the events as text
+
+```bash
+.venv/bin/python tools/basar-watch.py     # listens to the ZeroMQ bridge
 ```
 
 ```
@@ -415,5 +449,6 @@ subscriber has finished connecting, so a watcher started late misses
 | change how motion is found | `crates/basar/src/motion.rs` (the double's copy is `protocol/doubles/motion.py`) |
 | add an analyser | a new node — `crates/basar/src/bin/` or `nodes/` — and its edges in a dataflow |
 | test an analyser | `protocol/run-suite.sh <analyser>` |
-| see what a running dataflow says | `tools/basar-watch.py` |
+| see what a running dataflow sees | http://127.0.0.1:8095 — `nodes/webwatch.py` (+ `webwatch.html`) |
+| read what a running dataflow says | `tools/basar-watch.py` |
 | know what hardware it runs on | `docs/HARDWARE.md`, `cameras/*.json` |

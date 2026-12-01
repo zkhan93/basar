@@ -1,0 +1,370 @@
+#!/usr/bin/env python3
+"""A web page that shows what Basar sees: the live frame, detections drawn on
+it, and a history of recent events with the frame each one was about.
+
+A dora node, wired like an analyser: it takes the camera's `frame` (newest
+only) and any analysers' `event` outputs, and serves a small page — so it
+needs no ZeroMQ and no camera of its own (AD-1).
+
+    inputs:  frame   (from the camera node, queue_size: 1)
+             <any>   (analysers' event outputs: motion/event, …)
+    args:    [--host 127.0.0.1] [--port 8095] [--history 60] [--fps 10]
+             [--motion summary|all]
+
+    open http://127.0.0.1:8095
+
+It is a debugging tool, and it is the one place pixels leave the dataflow, so
+it binds to localhost unless told otherwise (`--host 0.0.0.0` to look from
+another machine on the LAN — there is no login) and is not in a dataflow
+the robot runs (AD-2, AD-10). It costs nothing until a browser connects:
+JPEGs are only encoded for someone watching.
+
+The pure parts — which events the history keeps, and drawing boxes — need
+no dora and are tested in protocol/tests/test_webwatch.py.
+"""
+
+from __future__ import annotations
+
+import argparse
+import io
+import itertools
+import json
+import queue
+import sys
+import threading
+import time
+from collections import deque
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import numpy as np
+from PIL import Image, ImageDraw
+
+PAGE = Path(__file__).with_name("webwatch.html")
+MOVED_DEG = 15.0  # motion is kept in history when it starts, or moves this far
+STILL_AFTER_S = 1.0  # …and a "stopped" entry after this long without motion
+RECENT_FRAMES = 45  # frames kept to find the one an event names (3 s at 15 fps)
+BOX_FRESH_NS = 300_000_000  # a box is drawn on the live view for 0.3 s
+# This node's own frame input is queue_size 1 too, so it may have skipped the
+# very frame an event names; the nearest one within this is shown instead.
+NEAREST_NS = 150_000_000
+COLOURS = {"motion": (255, 196, 0), "face": (80, 200, 255), "object": (120, 255, 120)}
+
+
+# ── the pure parts ────────────────────────────────────────────────────────
+
+
+class Policy:
+    """Which events go into the history. Motion arrives for every frame, so
+    by default only its start, big moves and its end are kept — the same
+    summary basar-watch prints. Health goes to the status panel instead."""
+
+    def __init__(self, motion: str = "summary"):
+        self.motion = motion
+        self.moving_at: float | None = None
+        self.last_motion_ns = 0
+
+    def keep(self, e: dict) -> str | None:
+        """A note for the history entry if `e` should be kept, else None."""
+        kind = e.get("type")
+        if kind == "health":
+            return None
+        if kind != "motion":
+            return ""
+        self.last_motion_ns = time.monotonic_ns()
+        az = float(e.get("azimuth", 0.0))
+        if self.motion == "all":
+            return ""
+        if self.moving_at is None:
+            self.moving_at = az
+            return "started"
+        if abs(az - self.moving_at) >= MOVED_DEG:
+            note = f"moved from {side(self.moving_at)}"
+            self.moving_at = az
+            return note
+        return None
+
+    def stopped(self) -> str | None:
+        """A 'stopped' note once motion has been quiet for a while."""
+        if self.moving_at is not None and (
+            time.monotonic_ns() - self.last_motion_ns > STILL_AFTER_S * 1e9
+        ):
+            note = f"stopped, last seen {side(self.moving_at)}"
+            self.moving_at = None
+            return note
+        return None
+
+
+def side(azimuth: float) -> str:
+    """'12° left' — azimuth is positive to the left (AD-9)."""
+    if abs(azimuth) < 0.5:
+        return "ahead"
+    return f"{abs(azimuth):.0f}° {'left' if azimuth > 0 else 'right'}"
+
+
+def draw(
+    image: np.ndarray, events: list[dict], scale: float = 1.0, labels: bool = True
+) -> Image.Image:
+    """The frame with every event's box drawn on it, labelled with its bearing."""
+    h, w, _ = image.shape
+    img = Image.fromarray(image, "RGB")
+    if scale != 1.0:
+        img = img.resize((max(1, round(w * scale)), max(1, round(h * scale))))
+    pen = ImageDraw.Draw(img)
+    W, H = img.size
+    for e in events:
+        box = e.get("box")
+        if not box:
+            continue
+        x0, y0, x1, y1 = box[0] * W, box[1] * H, box[2] * W, box[3] * H
+        colour = COLOURS.get(e.get("type"), (255, 80, 80))
+        pen.rectangle([x0, y0, x1 - 1, y1 - 1], outline=colour, width=max(2, round(2 * scale)))
+        if not labels:
+            continue
+        label = f"{e.get('label') or e.get('type')} {side(float(e.get('azimuth', 0)))}"
+        ty = y0 - 12 if y0 >= 12 else y1 + 2
+        pen.rectangle([x0, ty, x0 + 6 * len(label) + 4, ty + 11], fill=(0, 0, 0))
+        pen.text((x0 + 2, ty), label, fill=colour)
+    return img
+
+
+def nearest(frames, captured_ns: int | None, within_ns: int = NEAREST_NS):
+    """(frame, offset_ns) for the frame captured nearest `captured_ns`, or None."""
+    if captured_ns is None or not frames:
+        return None
+    ns, image = min(frames, key=lambda f: abs(f[0] - captured_ns))
+    offset = ns - captured_ns
+    return (image, offset) if abs(offset) <= within_ns else None
+
+
+def jpeg(img: Image.Image, quality: int = 75) -> bytes:
+    buf = io.BytesIO()
+    img.save(buf, "JPEG", quality=quality)
+    return buf.getvalue()
+
+
+# ── the state shared by the dora loop and the web server ───────────────────
+
+
+class Watch:
+    def __init__(self, history: int, motion: str):
+        self.lock = threading.Condition()
+        self.frame: tuple[int, int, np.ndarray] | None = None  # seq, captured_ns, image
+        self.recent: deque[tuple[int, np.ndarray]] = deque(maxlen=RECENT_FRAMES)
+        self.boxes: list[dict] = []  # events with a box, for the live view
+        self.history: deque[dict] = deque(maxlen=history)
+        self.thumbs: dict[int, bytes] = {}
+        self.health: dict[str, dict] = {}
+        self.policy = Policy(motion)
+        # Entry ids start from the clock, so a restarted node never reuses a
+        # thumbnail URL a browser has already cached from the previous run.
+        self.ids = itertools.count(time.time_ns() // 1_000_000)
+        self.clients: list[queue.Queue] = []
+        self.live_cache: tuple[int, bytes] | None = None
+
+    # -- from dora --------------------------------------------------------
+    def on_frame(self, seq: int, captured_ns: int, image: np.ndarray) -> None:
+        with self.lock:
+            self.frame = (seq, captured_ns, image)
+            self.recent.append((captured_ns, image))
+            self.lock.notify_all()
+
+    def on_event(self, e: dict) -> None:
+        with self.lock:
+            if e.get("type") == "health":
+                self.health[e.get("node", "?")] = e
+                self.broadcast({"kind": "health", "event": e})
+                return
+            if "box" in e:
+                self.boxes = [b for b in self.boxes if b.get("node") != e.get("node")] + [e]
+            note = self.policy.keep(e)
+            if note is not None:
+                self.record(e, note)
+
+    def tick(self) -> None:
+        with self.lock:
+            note = self.policy.stopped()
+            if note:
+                self.record({"type": "motion", "node": "motion", "ts": time.time()}, note)
+
+    def record(self, e: dict, note: str) -> None:
+        """Adds a history entry, with a thumbnail of the frame it names."""
+        entry = {"id": next(self.ids), "event": e, "note": note, "thumb": False, "offset_ms": 0}
+        found = nearest(self.recent, e.get("captured_ns"))
+        if found is not None:
+            image, offset = found
+            self.thumbs[entry["id"]] = jpeg(draw(image, [e], 0.5, labels=False), quality=70)
+            entry["thumb"], entry["offset_ms"] = True, round(offset / 1e6)
+        if len(self.history) == self.history.maxlen:
+            self.thumbs.pop(self.history[0]["id"], None)
+        self.history.append(entry)
+        self.broadcast({"kind": "entry", "entry": entry})
+
+    def broadcast(self, message: dict) -> None:
+        for q in list(self.clients):
+            try:
+                q.put_nowait(message)
+            except queue.Full:
+                pass  # a browser that stopped reading loses messages, not the node
+
+    # -- for the web server -------------------------------------------------
+    def live_jpeg(self, after_seq: int, timeout: float) -> tuple[int, bytes] | None:
+        """The newest frame after `after_seq`, with fresh boxes drawn, as JPEG.
+        Encoded once per frame however many browsers are watching."""
+        with self.lock:
+            self.lock.wait_for(lambda: self.frame and self.frame[0] != after_seq, timeout)
+            if not self.frame or self.frame[0] == after_seq:
+                return None
+            seq, ns, image = self.frame
+            if self.live_cache and self.live_cache[0] == seq:
+                return self.live_cache
+            boxes = [b for b in self.boxes if abs(ns - b.get("captured_ns", 0)) < BOX_FRESH_NS]
+        data = jpeg(draw(image, boxes))
+        with self.lock:
+            self.live_cache = (seq, data)
+        return seq, data
+
+
+# ── the web server ────────────────────────────────────────────────────────
+
+
+def make_handler(watch: Watch, fps: float):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):  # quiet: dora shows stderr as warnings
+            pass
+
+        def do_GET(self):
+            path = self.path.split("?")[0]
+            if path == "/":
+                self.send(200, "text/html; charset=utf-8", PAGE.read_bytes())
+            elif path == "/stream":
+                self.stream()
+            elif path == "/events":
+                self.events()
+            elif path.startswith("/thumb/"):
+                with watch.lock:
+                    data = watch.thumbs.get(int(path[7:].split(".")[0] or 0))
+                self.send(*((200, "image/jpeg", data) if data else (404, "text/plain", b"gone")))
+            else:
+                self.send(404, "text/plain", b"not found")
+
+        def send(self, code: int, kind: str, body: bytes) -> None:
+            self.send_response(code)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def stream(self) -> None:
+            """MJPEG: every browser <img> understands it, no JavaScript needed."""
+            self.send_response(200)
+            self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            seq, period = -1, 1.0 / fps
+            try:
+                while True:
+                    started = time.monotonic()
+                    got = watch.live_jpeg(seq, timeout=2.0)
+                    if got is None:
+                        continue
+                    seq, data = got
+                    self.wfile.write(
+                        b"--frame\r\nContent-Type: image/jpeg\r\n"
+                        + f"Content-Length: {len(data)}\r\n\r\n".encode()
+                        + data
+                        + b"\r\n"
+                    )
+                    time.sleep(max(0.0, period - (time.monotonic() - started)))
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+        def events(self) -> None:
+            """Server-sent events: the history so far, then each new entry."""
+            q: queue.Queue = queue.Queue(maxsize=500)
+            with watch.lock:
+                hello = {
+                    "kind": "hello",
+                    "history": list(watch.history),
+                    "health": list(watch.health.values()),
+                }
+                watch.clients.append(q)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            try:
+                self.wfile.write(f"data: {json.dumps(hello)}\n\n".encode())
+                while True:
+                    try:
+                        message = q.get(timeout=15)
+                        self.wfile.write(f"data: {json.dumps(message)}\n\n".encode())
+                    except queue.Empty:
+                        self.wfile.write(b": keep-alive\n\n")
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            finally:
+                with watch.lock:
+                    watch.clients.remove(q)
+
+    return Handler
+
+
+# ── the dora node ─────────────────────────────────────────────────────────
+
+
+def main() -> int:
+    p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    p.add_argument("--host", default="127.0.0.1")
+    p.add_argument("--port", type=int, default=8095)
+    p.add_argument("--history", type=int, default=60, help="entries kept, with their frames")
+    p.add_argument("--fps", type=float, default=10.0, help="live view rate cap")
+    p.add_argument("--motion", choices=["summary", "all"], default="summary")
+    args = p.parse_args()
+
+    from dora import Node  # here, so the pure parts import without dora
+
+    watch = Watch(args.history, args.motion)
+    server = ThreadingHTTPServer((args.host, args.port), make_handler(watch, args.fps))
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    print(f"webwatch: open http://{args.host}:{args.port}", file=sys.stderr, flush=True)
+
+    node = Node()
+    while True:
+        event = node.next(timeout=0.5)
+        watch.tick()
+        # `next` returns None both on a timeout and once the stream has ended,
+        # so the end is taken from the events instead: STOP, or the camera's
+        # input closing — with no camera there is nothing left to show.
+        if event is None:
+            continue
+        if event["type"] == "STOP" or (
+            event["type"] == "INPUT_CLOSED" and event.get("id") == "frame"
+        ):
+            break
+        if event["type"] != "INPUT":
+            continue
+        meta = event["metadata"]
+        if event["id"] == "frame":
+            try:
+                image = event["value"].to_numpy(zero_copy_only=False)
+                image = image.reshape(meta["height"], meta["width"], 3).copy()
+            except (KeyError, ValueError) as e:
+                print(f"webwatch: skipping a frame it cannot show: {e}", file=sys.stderr)
+                continue
+            watch.on_frame(meta["seq"], meta["captured_ns"], image)
+        else:
+            for text in event["value"].to_pylist():
+                try:
+                    watch.on_event(json.loads(text))
+                except (TypeError, ValueError):
+                    pass
+    server.shutdown()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
