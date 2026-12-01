@@ -5,9 +5,9 @@
 #
 # Lays out /home/pi/basar the way the pi-bot dataflows expect:
 #   bin/        the Rust nodes (cross-built) and the dora CLI
-#   dataflows/  pi-bot.yml (the service), pi-bot-watch.yml (debugging)
+#   dataflows/  pi-bot.yml (the service: camera, motion, bridge, web view)
 #   cameras/    camera.json files
-#   nodes/      webwatch.py + webwatch.html (only pi-bot-watch.yml uses Python)
+#   nodes/      webwatch.py + webwatch.html (the web view, the one Python node)
 #   .venv/      dora-rs, numpy, pyarrow, pillow — for the web watcher
 # then installs basar.service and restarts it. Re-running updates in place.
 set -euo pipefail
@@ -24,6 +24,7 @@ ssh "$HOST" 'sudo systemctl stop basar 2>/dev/null || true
              mkdir -p ~/basar/bin ~/basar/dataflows ~/basar/cameras ~/basar/nodes'
 scp -q "$BIN"/basar-* "$HOST":basar/bin/
 scp -q "$REPO"/dataflows/pi-bot*.yml "$HOST":basar/dataflows/
+ssh "$HOST" 'rm -f ~/basar/dataflows/pi-bot-watch.yml'   # folded into pi-bot.yml, 2026-11-30
 scp -q "$REPO"/cameras/*.json "$HOST":basar/cameras/
 scp -q "$REPO"/nodes/webwatch.py "$REPO"/nodes/webwatch.html "$HOST":basar/nodes/
 scp -q "$REPO"/systemd/basar.service "$HOST":/tmp/basar.service
@@ -50,4 +51,4 @@ systemctl --no-pager --lines=0 status basar | head -3
 REMOTE
 # ZeroMQ needs a real address; an ssh alias like "pi-bot" is not one.
 ADDR="$(ssh -G "$HOST" | awk '/^hostname /{print $2}')"
-echo "deployed to $HOST: journalctl -u basar -f   ·   tools/basar-watch.py --endpoint tcp://$ADDR:5560"
+echo "deployed to $HOST: http://$ADDR:8095   ·   journalctl -u basar -f   ·   tools/basar-watch.py --endpoint tcp://$ADDR:5560"

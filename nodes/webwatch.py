@@ -13,11 +13,11 @@ needs no ZeroMQ and no camera of its own (AD-1).
 
     open http://127.0.0.1:8095
 
-It is a debugging tool, and it is the one place pixels leave the dataflow, so
-it binds to localhost unless told otherwise (`--host 0.0.0.0` to look from
-another machine on the LAN — there is no login) and is not in a dataflow
-the robot runs (AD-2, AD-10). It costs nothing until a browser connects:
-JPEGs are only encoded for someone watching.
+It is the one place pixels leave the dataflow, so it binds to localhost
+unless told otherwise. On pi-bot it runs with the service and `--host
+0.0.0.0`, by the user's choice: anyone on the home network can look, and
+there is no login (AD-2 amended, AD-10). Live JPEGs are encoded only while
+a browser watches; the history keeps its thumbnails either way.
 
 The pure parts — which events the history keeps, and drawing boxes — need
 no dora and are tested in protocol/tests/test_webwatch.py.

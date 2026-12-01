@@ -52,6 +52,15 @@ localhost unless told otherwise, has no login, is only in the demo dataflow,
 and encodes nothing until a browser connects. The robot's own dataflow does
 not include it (AD-10). Facts on ZeroMQ are unchanged: no pixels there.
 
+**Amended again 2026-11-30, by the user's choice.** On pi-bot the web watcher
+*is* part of the service (`dataflows/pi-bot.yml`), listening on every
+interface at :8095 with no login: being able to see what the robot sees, any
+time, was judged worth it on the home network. What stays true: pixels go
+only to that page, never onto ZeroMQ; live JPEGs are encoded only while a
+browser watches; and removing the `webwatch` node from the dataflow turns it
+off. A login, or binding to a VPN interface, is the first thing to add if
+the robot leaves the home network.
+
 ### AD-3 — One pixel format, fixed by the contract: RGB24
 
 Frames are packed RGB24, top row first, at a resolution declared at startup

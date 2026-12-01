@@ -111,9 +111,10 @@ without being dora nodes.
 reader) and the analysers' events, and serves a page on localhost: the live
 frame with every fresh detection boxed and labelled with its bearing, and a
 history of recent events, each with a thumbnail of the frame it was about.
-It is the one node that sends pixels anywhere, so it binds to localhost by
-default, is only in the demo dataflow, and costs nothing until a browser
-connects (about 6% of a core and 135 MB with one watching, on the laptop).
+It is the one node that sends pixels anywhere. It binds to localhost by
+default; on pi-bot it is part of the service and listens on the home network
+with no login, by the user's choice (AD-2, amended). Live JPEGs are encoded
+only while a browser watches.
 
 ### Consumers — own what the facts are for
 
@@ -253,7 +254,7 @@ Each step ends with something that runs, the way Raneen's direction work did.
    (`tools/build-nodes.sh --pi`), installed by `tools/deploy-pi.sh` as
    `basar.service` beside Raneen (`dataflows/pi-bot.yml`). 16 fps, motion on
    every frame, ~70% of one core and 132 MB; Raneen unaffected.
-   `dataflows/pi-bot-watch.yml` adds the web watcher for debugging.
+   The web watcher is part of the service: http://192.168.1.104:8095.
 6. **Measure on hardware.** Stand at marked bearings and distances; error per
    position; check `camera.json` against it.
 

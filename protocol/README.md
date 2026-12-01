@@ -30,7 +30,7 @@ their outputs to inputs. Three roles:
 | **camera** | exactly one per camera: `nodes/scene.py` (synthetic, for tests and demos); a Pi camera node from build step 5 | the device (AD-1) — no other node opens a camera |
 | **analyser** | `basar-motion`; faces and objects from step 4 | turning frames, or other analysers' facts, into facts |
 | **bridge** | `basar-zmq-bridge` | getting facts off the dataflow, to Raneen and to anyone else |
-| **viewer** | `nodes/webwatch.py` | a web page for people: the live frame with detections drawn on it, and recent events with their frames. Debugging only, localhost by default — the one node that sends pixels off the dataflow (AD-2, AD-10) |
+| **viewer** | `nodes/webwatch.py` | a web page for people: the live frame with detections drawn on it, and recent events with their frames. Localhost by default; part of pi-bot's service on the home network, by choice — the one node that sends pixels off the dataflow (AD-2, AD-10) |
 
 Every node that needs to know the camera takes `--camera <camera.json>`
 (§5) and checks every frame against it.

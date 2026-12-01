@@ -396,14 +396,10 @@ ssh pi-bot journalctl -u basar -f                                    # its log
 .venv/bin/python tools/basar-watch.py --endpoint tcp://192.168.1.104:5560   # its events
 ```
 
-To look through the camera, stop the service and run the watch dataflow,
-which adds the web watcher on every interface (no login — only while you
-are looking):
-
-```bash
-ssh -t pi-bot 'sudo systemctl stop basar && cd ~/basar && bin/dora run dataflows/pi-bot-watch.yml'
-# open http://192.168.1.104:8095 — Ctrl-C when done, then: ssh pi-bot sudo systemctl start basar
-```
+**To see what it sees, open http://192.168.1.104:8095** — the web watcher
+is part of the service, so it is there from boot. It listens on the home
+network with no login (AD-2, amended); remove the `webwatch` node from
+`dataflows/pi-bot.yml` to run without it.
 
 ---
 
@@ -439,10 +435,9 @@ flowchart LR
   it shows the nearest one and says how far off it is.
 - **Health** — each node's frame rate, frames skipped and latency, at the top.
 
-It binds to localhost, and it is the one node that sends pixels anywhere, so
-it lives only in the demo dataflow (AD-2, amended). `--host 0.0.0.0` lets
-another machine on the LAN look — there is no login, so only on a network you
-trust.
+It is the one node that sends pixels anywhere. In `play.yml` it binds to
+localhost; on pi-bot it runs with the service on every interface — no login,
+so anyone on the home network can look (AD-2, amended).
 
 ### In a terminal: the events as text
 

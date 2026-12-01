@@ -1,5 +1,5 @@
 [Unit]
-Description=Basar - camera -> motion -> ZMQ on tcp://*:5560 (dora dataflow)
+Description=Basar - camera -> motion -> ZMQ on tcp://*:5560, web view on :8095 (dora dataflow)
 After=network-online.target
 Wants=network-online.target
 

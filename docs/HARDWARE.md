@@ -18,6 +18,7 @@ only `cameras/pi-bot-imx708-wide.json` and the camera's settings in
 | Capture settings | `--autofocus-mode continuous --rotation 180` (the module sits upside down on the desk; change when mounted on the robot) |
 | Intrinsics | fx = fy = 259 px from the datasheet FOV — **not measured**, and a wide lens has strong barrel distortion that protocol 2 ignores: bearings are good near the centre, worse at the edges until step 6 calibrates it |
 | Running | camera 15 fps, motion on every frame, ~10–17 ms read to event (a smaller frame than before) |
+| Cost, web view in the service (2026-11-30) | nobody watching: web view 11% of one core and 139 MB, all of Basar ~83% and 267 MB; a browser open: web view ~30%, Basar ~105%. Raneen 66–68% throughout. The web view is the one Python node and the biggest memory cost — remove it from `pi-bot.yml` if the Pi needs the room |
 
 ## Before: Camera Module v1 on pi-bot (2026-11-29)
 

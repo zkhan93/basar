@@ -1,12 +1,11 @@
-# Basar on pi-bot: the real camera, the motion analyser, the ZeroMQ bridge.
-# What basar.service runs. Paths are the Pi's install layout (~/basar, by
-# tools/deploy-pi.sh), not the repo's: this file only runs on the Pi.
+# Basar on pi-bot: the camera, the motion analyser, the ZeroMQ bridge and the
+# web view. What basar.service runs. Paths are the Pi's install layout
+# (~/basar, by tools/deploy-pi.sh), not the repo's: this file only runs on
+# the Pi.
 #
-#   sudo systemctl status basar              # it runs as a service
+#   sudo systemctl status basar              # it runs as a service, from boot
 #   journalctl -u basar -f                   # its log
-#
-# To look through the camera from the laptop, stop the service and run
-# pi-bot-watch.yml instead (the camera can only be opened once).
+#   open http://192.168.1.104:8095           # what it sees (pi-bot's address)
 nodes:
   - id: camera
     path: ../bin/basar-camera-libcamera
@@ -35,3 +34,19 @@ nodes:
     inputs:
       camera: camera/event
       motion: motion/event
+
+  # The web view: the live frame with detections, recent events with their
+  # frames, http://192.168.1.104:8095. Part of the service by the user's
+  # choice (2026-11-30): it listens on every interface with no login, so
+  # anyone on the home network can see the camera (AD-2 amended, AD-10).
+  # Delete this node to run without it.
+  - id: webwatch
+    path: ../.venv/bin/python
+    args: ../nodes/webwatch.py --host 0.0.0.0 --port 8095
+    restart_policy: on-failure
+    max_restarts: 5
+    inputs:
+      frame: {source: camera/frame, queue_size: 1}
+      camera: camera/event
+      motion: motion/event
+

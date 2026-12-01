@@ -55,7 +55,8 @@ tools/build-nodes.sh --pi && tools/deploy-pi.sh                       # cross-bu
 **Basar is deployed on pi-bot, not the laptop.** The laptop is for
 development and for models too heavy for the Pi (as Whisper is for Raneen).
 On the Pi: `~/basar`, `basar.service` running `dataflows/pi-bot.yml`; its
-events on `tcp://192.168.1.104:5560` (`pi-bot` is an ssh alias, not a name
+web view at http://192.168.1.104:8095 (part of the service, by the user's
+choice); its events on `tcp://192.168.1.104:5560` (`pi-bot` is an ssh alias, not a name
 ZeroMQ can resolve).
 
 The library's modules map one-to-one onto the architecture (see the table at
