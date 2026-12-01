@@ -5,7 +5,8 @@ reference and [DECISIONS.md](DECISIONS.md) the reasons; this is the one to
 read first.
 
 **Status (2026-11-30):** Basar is a [dora-rs](https://github.com/dora-rs/dora)
-dataflow (AD-11). A camera node (for now a synthetic scene) sends frames;
+dataflow (AD-11), running on pi-bot as `basar.service`. The camera node
+reads the Pi's camera (AD-12) — or, in tests, films a synthetic scene;
 the motion analyser sees what changed and says in which direction (§8); a
 bridge puts its events on ZeroMQ for anyone to hear. Parts not built yet are
 marked *(planned)*.
@@ -369,7 +370,44 @@ harness is never only tested against itself.
 
 ---
 
-## 11. Watching it
+## 11. On pi-bot
+
+The laptop is for development; Basar runs on the Pi, beside Raneen.
+
+```mermaid
+flowchart LR
+    subgraph laptop["laptop — development"]
+        BUILD["tools/build-nodes.sh --pi<br/><i>cross-compiles the Rust nodes</i>"] --> DEPLOY["tools/deploy-pi.sh"]
+        WATCH["basar-watch<br/>browser"]
+    end
+    subgraph pi["pi-bot"]
+        SVC["basar.service<br/>dora run pi-bot.yml"]
+        CAMN["basar-camera-libcamera<br/><i>libcamera-vid → RGB</i>"] -- "frame" --> MOTN["basar-motion"]
+        MOTN -- "event" --> BRN["bridge :5560"]
+        RAN["raneen-core :5555"]
+    end
+    DEPLOY -- "scp + systemctl" --> SVC
+    BRN -- "ZeroMQ" --> WATCH
+```
+
+```bash
+tools/build-nodes.sh --pi && tools/deploy-pi.sh                      # install or update
+ssh pi-bot journalctl -u basar -f                                    # its log
+.venv/bin/python tools/basar-watch.py --endpoint tcp://192.168.1.104:5560   # its events
+```
+
+To look through the camera, stop the service and run the watch dataflow,
+which adds the web watcher on every interface (no login — only while you
+are looking):
+
+```bash
+ssh -t pi-bot 'sudo systemctl stop basar && cd ~/basar && bin/dora run dataflows/pi-bot-watch.yml'
+# open http://192.168.1.104:8095 — Ctrl-C when done, then: ssh pi-bot sudo systemctl start basar
+```
+
+---
+
+## 12. Watching it
 
 ```bash
 tools/setup.sh                            # once: .venv with dora's Python side
@@ -437,7 +475,7 @@ subscriber has finished connecting, so a watcher started late misses
 
 ---
 
-## 12. Where to find things
+## 13. Where to find things
 
 | You want to… | Look at |
 | --- | --- |
@@ -452,3 +490,5 @@ subscriber has finished connecting, so a watcher started late misses
 | see what a running dataflow sees | http://127.0.0.1:8095 — `nodes/webwatch.py` (+ `webwatch.html`) |
 | read what a running dataflow says | `tools/basar-watch.py` |
 | know what hardware it runs on | `docs/HARDWARE.md`, `cameras/*.json` |
+| change how the Pi's camera is read | `crates/basar/src/bin/basar-camera-libcamera.rs`, `yuv.rs` (AD-12) |
+| deploy to pi-bot | `tools/build-nodes.sh --pi`, `tools/deploy-pi.sh`, `dataflows/pi-bot*.yml`, `systemd/basar.service` |

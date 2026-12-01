@@ -15,6 +15,7 @@
 //! | [`event`] | the events and their envelope, as JSON (AD-8) |
 //! | [`health`] | the counters behind the `health` event |
 //! | [`node`] | dora's side: metadata → [`frame::Header`], publishing events |
+//! | [`yuv`] | I420 → RGB24, for camera nodes (AD-3: convert once, at the camera) |
 //!
 //! The binaries in `src/bin/` are the nodes; each is a plain loop (AD-11).
 
@@ -24,3 +25,4 @@ pub mod frame;
 pub mod health;
 pub mod motion;
 pub mod node;
+pub mod yuv;

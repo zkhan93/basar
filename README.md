@@ -33,6 +33,13 @@ open http://127.0.0.1:8095                # the live frame with detections, and 
 ./protocol/run-suite.sh                   # the conformance suite
 ```
 
+On pi-bot (the laptop is for development; Basar runs on the Pi):
+
+```bash
+tools/build-nodes.sh --pi && tools/deploy-pi.sh     # cross-build, install ~/basar and basar.service
+.venv/bin/python tools/basar-watch.py --endpoint tcp://192.168.1.104:5560
+```
+
 ## The idea in three lines
 
 1. **One node owns the camera.** A per-platform *camera node* sends RGB

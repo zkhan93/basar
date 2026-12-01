@@ -1,0 +1,35 @@
+# Basar on pi-bot: the real camera, the motion analyser, the ZeroMQ bridge.
+# What basar.service runs. Paths are the Pi's install layout (~/basar, by
+# tools/deploy-pi.sh), not the repo's: this file only runs on the Pi.
+#
+#   sudo systemctl status basar              # it runs as a service
+#   journalctl -u basar -f                   # its log
+#
+# To look through the camera from the laptop, stop the service and run
+# pi-bot-watch.yml instead (the camera can only be opened once).
+nodes:
+  - id: camera
+    path: ../bin/basar-camera-libcamera
+    args: --camera ../cameras/pi-bot-ov5647.json --fps 15
+    outputs: [frame, event]
+    restart_policy: on-failure
+    max_restarts: 5
+    restart_delay: 2
+    min_log_level: error   # dora 1.1 warns on every large output (dora-rs/dora#2742)
+
+  - id: motion
+    path: ../bin/basar-motion
+    args: --camera ../cameras/pi-bot-ov5647.json
+    inputs:
+      frame: {source: camera/frame, queue_size: 1}   # the newest frame wins (AD-4)
+    outputs: [event]
+    restart_policy: on-failure
+    max_restarts: 5
+
+  - id: bridge
+    path: ../bin/basar-zmq-bridge
+    # Every interface, like Raneen's 5555: facts only, no pixels (AD-2).
+    args: --endpoint tcp://*:5560
+    inputs:
+      camera: camera/event
+      motion: motion/event

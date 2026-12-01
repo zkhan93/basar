@@ -17,6 +17,10 @@ name = "basar-motion"
 path = "src/bin/basar-motion.rs"
 
 [[bin]]
+name = "basar-camera-libcamera"
+path = "src/bin/basar-camera-libcamera.rs"
+
+[[bin]]
 name = "basar-zmq-bridge"
 path = "src/bin/basar-zmq-bridge.rs"
 

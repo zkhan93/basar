@@ -5,7 +5,7 @@
 
 use dora_node_api::{
     dora_core::config::DataId, get_integer_param, get_string_param, DoraArray, DoraNode,
-    MetadataParameters,
+    MetadataParameters, Parameter,
 };
 
 use crate::event::{Event, Source};
@@ -34,10 +34,33 @@ pub fn pixels(data: &DoraArray) -> Result<&[u8], String> {
     <&[u8]>::try_from(data).map_err(|e| format!("frame data is not a UInt8 array: {e}"))
 }
 
+/// Sends a frame on a camera node's `frame` output, with the metadata the
+/// contract requires (protocol/README.md §2).
+pub fn send_frame(
+    node: &mut DoraNode,
+    output: &DataId,
+    frame: &crate::frame::Frame,
+) -> Result<(), String> {
+    let mut params = MetadataParameters::default();
+    params.insert(
+        "encoding".into(),
+        Parameter::String(crate::frame::ENCODING.into()),
+    );
+    params.insert("width".into(), Parameter::Integer(frame.width as i64));
+    params.insert("height".into(), Parameter::Integer(frame.height as i64));
+    params.insert("seq".into(), Parameter::Integer(frame.seq as i64));
+    params.insert(
+        "captured_ns".into(),
+        Parameter::Integer(frame.captured_ns as i64),
+    );
+    node.send_output(output.clone(), params, frame.pixels.to_vec())
+        .map_err(|e| format!("could not send a frame: {e}"))
+}
+
 /// A node's `event` output: encodes with the envelope and sends one JSON
 /// object per message (§3).
 pub struct Events {
-    node: DoraNode,
+    pub node: DoraNode,
     output: DataId,
     pub source: Source,
 }

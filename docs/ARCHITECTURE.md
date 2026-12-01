@@ -23,7 +23,7 @@ the two are separate repos and meet only on the wire.
 dataflows/*.yml — which nodes run, and what feeds what          (dora-rs, AD-11)
 
 CAMERA NODE — owns the device and the platform
-  Pi        libcamera, exposure, rotation, YUV→RGB              (build step 5)
+  Pi        basar-camera-libcamera: libcamera-vid I420 → RGB24  (AD-12)
   test      nodes/scene.py: a synthetic scene with exact truth
 
         │ frame: RGB24 + {encoding, width, height, seq, captured_ns}
@@ -80,8 +80,8 @@ uses four of its features on purpose (AD-11):
 
 Device enumeration, format negotiation, exposure and white balance, rotation
 and flip, conversion to the contract's pixel format, and the **capture
-timestamp**. One per platform. Today the only camera node is
-`nodes/scene.py`, which films synthetic scenes; the Pi's comes in step 5.
+timestamp**. One per platform: `basar-camera-libcamera` on the Pi (AD-12),
+and `nodes/scene.py`, which films synthetic scenes for tests and demos.
 
 The camera node is also where the *privacy* indicator lives: a camera that is
 on should look on (AD-10).
@@ -248,8 +248,12 @@ Each step ends with something that runs, the way Raneen's direction work did.
    then objects; each a node with its edges in the dataflow, each measured
    on the Pi. Mirage-style description models on demand, on the laptop if
    the Pi is too slow.
-5. **Pi camera node.** libcamera → RGB → `frame`, a dataflow and a systemd
-   unit for pi-bot, beside Raneen.
+5. **Pi camera node.** *Done 2026-11-30* — `basar-camera-libcamera` (AD-12):
+   `libcamera-vid` I420 → RGB24 → `frame`, cross-built for the Pi
+   (`tools/build-nodes.sh --pi`), installed by `tools/deploy-pi.sh` as
+   `basar.service` beside Raneen (`dataflows/pi-bot.yml`). 16 fps, motion on
+   every frame, ~70% of one core and 132 MB; Raneen unaffected.
+   `dataflows/pi-bot-watch.yml` adds the web watcher for debugging.
 6. **Measure on hardware.** Stand at marked bearings and distances; error per
    position; check `camera.json` against it.
 

@@ -1,0 +1,21 @@
+[Unit]
+Description=Basar - camera -> motion -> ZMQ on tcp://*:5560 (dora dataflow)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=pi
+Group=pi
+# The camera (/dev/media*, /dev/video*) is group video.
+SupplementaryGroups=video
+WorkingDirectory=/home/pi/basar
+ExecStart=/home/pi/basar/bin/dora run /home/pi/basar/dataflows/pi-bot.yml
+# dora run stops its nodes on SIGINT, cleanly (final health, bye).
+KillSignal=SIGINT
+TimeoutStopSec=15
+Restart=always
+RestartSec=5
+SyslogIdentifier=basar
+
+[Install]
+WantedBy=multi-user.target

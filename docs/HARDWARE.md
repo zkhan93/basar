@@ -35,7 +35,11 @@ the debayering). That leaves roughly **three cores** for Basar's core: room
 for a cheap motion analyser on every frame and a small person detector at a
 few frames per second — which step 4 measures rather than assumes.
 
-Not measured yet: YUV→RGB conversion cost in the camera node. Moving the
+Measured 2026-11-30, Basar deployed as `basar.service` beside Raneen
+(640×480, 15 fps): camera node 30% of one core (mostly YUV→RGB), its
+`libcamera-vid` 16%, dora 15%, motion 8.5%, bridge 1% — about 70% of one of
+four cores, 132 MB; Raneen 65% as before; 53 °C. The YUV→RGB loop is the
+first thing to make cheaper if the CPU is needed for faces. Moving the
 frames costs little: through dora's shared memory, a 640×480 frame took a
 median of 2 ms to send on pi-bot (2026-11-30, AD-11).
 

@@ -49,7 +49,14 @@ cargo test --release --manifest-path crates/basar/Cargo.toml   # if Rust is inst
 uvx ruff check protocol tools nodes && uvx ruff format --check protocol tools nodes
 dora run dataflows/play.yml  +  http://127.0.0.1:8095 (web watcher)   # run it and watch it
 .venv/bin/python tools/basar-watch.py                                 # the same events, as text
+tools/build-nodes.sh --pi && tools/deploy-pi.sh                       # cross-build, deploy to pi-bot (basar.service)
 ```
+
+**Basar is deployed on pi-bot, not the laptop.** The laptop is for
+development and for models too heavy for the Pi (as Whisper is for Raneen).
+On the Pi: `~/basar`, `basar.service` running `dataflows/pi-bot.yml`; its
+events on `tcp://192.168.1.104:5560` (`pi-bot` is an ssh alias, not a name
+ZeroMQ can resolve).
 
 The library's modules map one-to-one onto the architecture (see the table at
 the top of `crates/basar/src/lib.rs`), and only `node.rs` knows dora's types.

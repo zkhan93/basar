@@ -168,6 +168,33 @@ configured). Recording is a consumer that is off by default.
 than a mic. Trust in a robot that watches a room depends on it being obvious
 when it does.
 
+### AD-12 — The Pi's camera node runs the Pi's capture tool, in Rust
+
+`basar-camera-libcamera` starts `libcamera-vid` (or `rpicam-vid`) asking for
+raw I420 on stdout, converts each frame to RGB24 and sends it on `frame`. It
+never links libcamera, and nothing is installed on the Pi for it.
+
+**Why.** The Pi's camera stack — sensor tuning, exposure, white balance —
+belongs to the Pi, and its own tool already drives it well (AD-1's reasoning:
+platform APIs solve device problems; wrappers reimplement them badly).
+Rust, because the camera node runs whenever Basar runs: 29 MB and 30% of a
+core on pi-bot, against 80–130 MB for any Python node (AD-11).
+
+**Time.** `captured_ns` is stamped when a frame's last byte is read, later
+than the exposure by the ISP and the pipe (about a frame). Consistent, so
+bearings and ordering are right; matching the sensor's own timestamps
+(`--save-pts`) is a step 6 measurement.
+
+**Measured on pi-bot (2026-11-30)**, beside Raneen, 640×480 at 15 fps: camera
+node 30%, `libcamera-vid` 16%, dora 15%, motion 8.5%, bridge 1% of one core —
+about 70% of one of four, and 132 MB. Raneen 65%, as before. Motion runs on
+every frame, ~26 ms from read to event.
+
+**Rejected.** picamera2 in a Python node — not installed on pi-bot, and a
+Python node's memory, always. Linking libcamera from Rust — its C++ API is
+the device layer AD-1 keeps out. MJPEG from the tool — a decode per frame
+costs more than the YUV conversion, and loses quality.
+
 ### AD-11 — Basar is a dora-rs dataflow, not a hand-built core
 
 Every part of Basar is a dora node — one camera node, analyser nodes, a
