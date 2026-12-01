@@ -2,9 +2,26 @@
 
 Step 0 of the build order (ARCHITECTURE.md §6): what Basar runs on, measured.
 
-## Now: Camera Module v1 on pi-bot (2026-11-29)
+## Now: IMX708 wide on pi-bot (2026-11-30)
 
-A stand-in until a **Camera Module 3** replaces it. Nothing in the core may
+An Arducam IMX708 wide module — Camera Module 3 Wide compatible: Sony
+IMX708, 4608×2592, autofocus (dw9807 voice-coil motor), ~102° horizontal
+field of view. It replaced the Camera Module v1 below, and **the swap changed
+only `cameras/pi-bot-imx708-wide.json` and the camera's settings in
+`dataflows/pi-bot*.yml`** — no code, as AD-1 and AD-6 promised.
+
+| | |
+| --- | --- |
+| Detected as | `imx708_wide`, by `camera_auto_detect=1`. The seller's note (set it to 0 and add `dtoverlay=imx708`) forces the same driver by hand; not needed here, so `config.txt` is unchanged |
+| Modes | 1536×864, 2304×1296, 4608×2592, all 30 fps, all 16:9 full field |
+| Basar uses | 640×360 at 15 fps — 16:9, so the whole width; 640×480 would crop the sides |
+| Capture settings | `--autofocus-mode continuous --rotation 180` (the module sits upside down on the desk; change when mounted on the robot) |
+| Intrinsics | fx = fy = 259 px from the datasheet FOV — **not measured**, and a wide lens has strong barrel distortion that protocol 2 ignores: bearings are good near the centre, worse at the edges until step 6 calibrates it |
+| Running | camera 15 fps, motion on every frame, ~10–17 ms read to event (a smaller frame than before) |
+
+## Before: Camera Module v1 on pi-bot (2026-11-29)
+
+A stand-in until a **Camera Module 3** replaced it. Nothing in the core may
 depend on which one it is (AD-1, AD-6): the swap changes the camera node's capture
 settings and `cameras/*.json`, nothing else.
 

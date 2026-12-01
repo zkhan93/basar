@@ -10,7 +10,9 @@
 nodes:
   - id: camera
     path: ../bin/basar-camera-libcamera
-    args: --camera ../cameras/pi-bot-ov5647.json --fps 15
+    args: >-
+      --camera ../cameras/pi-bot-imx708-wide.json --fps 15
+      --extra "--autofocus-mode continuous --rotation 180"
     outputs: [frame, event]
     restart_policy: on-failure
     max_restarts: 5
@@ -19,7 +21,7 @@ nodes:
 
   - id: motion
     path: ../bin/basar-motion
-    args: --camera ../cameras/pi-bot-ov5647.json
+    args: --camera ../cameras/pi-bot-imx708-wide.json
     inputs:
       frame: {source: camera/frame, queue_size: 1}   # the newest frame wins (AD-4)
     outputs: [event]

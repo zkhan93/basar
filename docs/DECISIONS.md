@@ -185,6 +185,11 @@ than the exposure by the ISP and the pipe (about a frame). Consistent, so
 bearings and ordering are right; matching the sensor's own timestamps
 (`--save-pts`) is a step 6 measurement.
 
+**Proved the same day:** swapping the Camera Module v1 for an IMX708 wide
+module changed a camera file and two capture flags in the dataflow
+(`--autofocus-mode continuous --rotation 180`, passed through `--extra`) —
+no code.
+
 **Measured on pi-bot (2026-11-30)**, beside Raneen, 640×480 at 15 fps: camera
 node 30%, `libcamera-vid` 16%, dora 15%, motion 8.5%, bridge 1% of one core —
 about 70% of one of four, and 132 MB. Raneen 65%, as before. Motion runs on

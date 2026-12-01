@@ -1,0 +1,8 @@
+{
+  "id": "pi-bot-imx708-wide",
+  "resolution": [640, 360],
+  "intrinsics": {"fx": 259.0, "fy": 259.0, "cx": 320.0, "cy": 180.0},
+  "distortion": [0.0, 0.0, 0.0, 0.0, 0.0],
+  "mount": {"xyz_m": [0.0, 0.0, 0.0], "yaw_deg": 0.0, "pitch_deg": 0.0, "roll_deg": 0.0},
+  "notes": "NOT MEASURED - datasheet first guess, 2026-11-30. Arducam IMX708 wide (Camera Module 3 Wide compatible: Sony IMX708, 4608x2592, autofocus via dw9807 VCM) on pi-bot's CSI port, detected by camera_auto_detect=1 as imx708_wide - the seller's dtoverlay=imx708 line was not needed. 640x360 keeps the sensor's 16:9 so the whole width is used (the ISP scales from the 1536x864 full-field binned mode; 640x480 would crop the sides). Datasheet HFOV 102 deg: fx = 320 / tan(51 deg) = 259 px; square pixels assumed (fy = fx), principal point at the centre. This is a wide lens with strong barrel distortion, which protocol version 2 ignores (pinhole), so bearings are good near the centre and increasingly off towards the edges until a checkerboard calibration (build order step 6) supplies fx/fy/distortion. Mount is zero: the camera is not on the robot yet. Continuous autofocus and a 180 deg rotation (the module sits upside down on the desk, 2026-11-30; the image and so left/right were inverted) are set in the dataflow's --extra, as the camera node's job (AD-1); change the rotation there when it is mounted on the robot."
+}

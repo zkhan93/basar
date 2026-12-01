@@ -19,7 +19,9 @@ for b in basar-camera-libcamera basar-motion basar-zmq-bridge; do
   [ -x "$BIN/$b" ] || { echo "no $BIN/$b — run tools/build-nodes.sh --pi first"; exit 2; }
 done
 
-ssh "$HOST" 'mkdir -p ~/basar/bin ~/basar/dataflows ~/basar/cameras ~/basar/nodes'
+# A running binary cannot be overwritten ("text file busy"): stop first.
+ssh "$HOST" 'sudo systemctl stop basar 2>/dev/null || true
+             mkdir -p ~/basar/bin ~/basar/dataflows ~/basar/cameras ~/basar/nodes'
 scp -q "$BIN"/basar-* "$HOST":basar/bin/
 scp -q "$REPO"/dataflows/pi-bot*.yml "$HOST":basar/dataflows/
 scp -q "$REPO"/cameras/*.json "$HOST":basar/cameras/

@@ -4,6 +4,7 @@
 //! outputs: frame   RGB24 + {encoding, width, height, seq, captured_ns}
 //!          event   ready · health every 2 s · error · bye
 //! args:    --camera <camera.json> [--fps 15] [--command libcamera-vid]
+//!          [--extra "<more capture-tool args>"]    e.g. "--autofocus-mode continuous"
 //! ```
 //!
 //! The only Basar node that opens a device (AD-1). It does not talk to
@@ -41,12 +42,16 @@ use dora_node_api::{dora_core::config::DataId, DoraNode, Event as Dora, TryRecvE
 
 const HEALTH_EVERY: Duration = Duration::from_secs(2);
 const USAGE: &str =
-    "basar-camera-libcamera --camera <camera.json> [--fps 15] [--command libcamera-vid]";
+    "basar-camera-libcamera --camera <camera.json> [--fps 15] [--command libcamera-vid] [--extra <args>]";
 
 struct Args {
     camera: String,
     fps: u32,
     command: Option<String>,
+    /// Passed to the capture tool as they are: camera-specific settings
+    /// (autofocus, exposure) belong to the camera, so to the dataflow that
+    /// names the camera, not to this node's code.
+    extra: Vec<String>,
 }
 
 /// A raw frame off the pipe: seq, captured_ns, I420 bytes.
@@ -199,6 +204,7 @@ fn spawn(args: &Args, w: usize, h: usize) -> Result<Child, String> {
             .args(["-t", "0", "-n", "--flush", "--codec", "yuv420", "-o", "-"])
             .args(["--width", &w.to_string(), "--height", &h.to_string()])
             .args(["--framerate", &args.fps.to_string()])
+            .args(&args.extra)
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .stdin(Stdio::null())
@@ -227,13 +233,14 @@ fn read_frames(stdout: impl Read, len: usize, slot: &Slot) {
 
 fn parse_args() -> Result<Args, String> {
     let mut it = std::env::args().skip(1);
-    let (mut camera, mut fps, mut command) = (None, 15, None);
+    let (mut camera, mut fps, mut command, mut extra) = (None, 15, None, Vec::new());
     while let Some(flag) = it.next() {
         let mut value = || it.next().ok_or_else(|| format!("{flag} needs a value"));
         match flag.as_str() {
             "--camera" => camera = Some(value()?),
             "--fps" => fps = value()?.parse().map_err(|_| "--fps must be a number")?,
             "--command" => command = Some(value()?),
+            "--extra" => extra = value()?.split_whitespace().map(String::from).collect(),
             other => return Err(format!("unknown flag {other}")),
         }
     }
@@ -241,5 +248,6 @@ fn parse_args() -> Result<Args, String> {
         camera: camera.ok_or("--camera is required")?,
         fps,
         command,
+        extra,
     })
 }
