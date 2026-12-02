@@ -65,3 +65,17 @@ def test_every_input_comes_from_another_node_that_exists(path):
             assert output in outputs.get(producer, set()), (
                 f"{path.name}: {node['id']}.{name} reads {source}, which no node outputs"
             )
+
+
+@pytest.mark.parametrize("path", DATAFLOWS, ids=lambda p: p.name)
+def test_event_inputs_have_room_so_facts_are_not_dropped(path):
+    """dora drops the oldest message when an input's queue is full (default
+    10). For frames that is the point; for events it loses facts — a lost
+    `disappeared` left stale tracks in the web view (2026-12-02)."""
+    flow = yaml.safe_load(path.read_text())
+    for node in flow["nodes"]:
+        for name, spec in (node.get("inputs") or {}).items():
+            source = spec if isinstance(spec, str) else spec.get("source", "")
+            if source.endswith("/event"):
+                size = spec.get("queue_size", 10) if isinstance(spec, dict) else 10
+                assert size >= 100, f"{path.name}: {node['id']}.{name} queue_size {size} < 100"

@@ -198,6 +198,14 @@ class Watch:
         with self.lock:
             if e.get("type") == "health":
                 self.health[e.get("node", "?")] = e
+                if isinstance(e.get("tracks"), list):
+                    # The node's live tracks: forget any of its tracks not
+                    # listed — their `disappeared` was lost, or it restarted.
+                    alive = set(e["tracks"])
+                    node = e.get("node")
+                    self.tracks = {
+                        k: v for k, v in self.tracks.items() if k[0] != node or k[1] in alive
+                    }
                 self.broadcast({"kind": "health", "event": e})
                 return
             kind = e.get("type")

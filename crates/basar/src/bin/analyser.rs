@@ -6,7 +6,7 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use basar::camera::Camera;
-use basar::event::Event;
+use basar::event::{Event, Health};
 use basar::frame::Frame;
 use basar::gate::Gate;
 use basar::health::Stats;
@@ -182,11 +182,17 @@ pub fn run<A: Analyser>(
             Some(_) => {}
         }
         if Instant::now() >= next_health {
-            events.publish(&Event::Health(stats.report()));
+            events.publish(&Event::Health(Health {
+                tracks: Some(tracker.live_ids()),
+                ..stats.report()
+            }));
             next_health += HEALTH_EVERY;
         }
     }
-    events.publish(&Event::Health(stats.report()));
+    events.publish(&Event::Health(Health {
+        tracks: Some(tracker.live_ids()),
+        ..stats.report()
+    }));
     events.publish(&Event::Bye);
     ExitCode::SUCCESS
 }

@@ -68,3 +68,20 @@ def test_the_box_is_drawn_where_the_event_says():
     # coloured, its middle and the rest of the frame are not.
     assert out[10, 30].any() and out[15, 20].any()
     assert not out[15, 30].any() and not out[35, 70].any()
+
+
+def test_a_health_listing_drops_tracks_whose_disappeared_was_lost():
+    w = webwatch.Watch(history=10, motion="off")
+    for node, track in (("objects", 1), ("objects", 2), ("faces", 1)):
+        w.on_event(
+            {
+                "type": "appeared",
+                "node": node,
+                "track": track,
+                "label": "x",
+                "box": [0, 0, 0.1, 0.1],
+                "azimuth": 0.0,
+            }
+        )
+    w.on_event({"type": "health", "node": "objects", "tracks": [2]})
+    assert set(w.tracks) == {("objects", 2), ("faces", 1)}

@@ -6,6 +6,9 @@
 #   sudo systemctl status basar              # it runs as a service, from boot
 #   journalctl -u basar -f                   # its log
 #   open http://192.168.1.104:8095           # what it sees (pi-bot's address)
+# Event inputs carry facts, which must not be lost: queue_size 1000 (dora's
+# default of 10 dropped `disappeared` events in bursts, leaving stale tracks
+# in the web view). Frame inputs are the opposite: queue_size 1 (AD-4).
 nodes:
   - id: camera
     path: ../bin/basar-camera-libcamera
@@ -40,7 +43,7 @@ nodes:
       --threads 1 --look-on-motion
     inputs:
       frame: {source: camera/frame, queue_size: 1}
-      motion: motion/event
+      motion: {source: motion/event, queue_size: 1000}
     outputs: [event]
     restart_policy: on-failure
     max_restarts: 5
@@ -55,7 +58,7 @@ nodes:
       --threads 1 --look-on-motion
     inputs:
       frame: {source: camera/frame, queue_size: 1}
-      motion: motion/event
+      motion: {source: motion/event, queue_size: 1000}
     outputs: [event]
     restart_policy: on-failure
     max_restarts: 5
@@ -65,9 +68,9 @@ nodes:
     path: ../bin/basar-attention
     args: --camera ../cameras/pi-bot-imx708-wide.json
     inputs:
-      motion: motion/event
-      faces: faces/event
-      objects: objects/event
+      motion: {source: motion/event, queue_size: 1000}
+      faces: {source: faces/event, queue_size: 1000}
+      objects: {source: objects/event, queue_size: 1000}
     outputs: [event]
     restart_policy: on-failure
     max_restarts: 5
@@ -77,11 +80,11 @@ nodes:
     # Every interface, like Raneen's 5555: facts only, no pixels (AD-2).
     args: --endpoint tcp://*:5560
     inputs:
-      camera: camera/event
-      motion: motion/event
-      faces: faces/event
-      objects: objects/event
-      attention: attention/event
+      camera: {source: camera/event, queue_size: 1000}
+      motion: {source: motion/event, queue_size: 1000}
+      faces: {source: faces/event, queue_size: 1000}
+      objects: {source: objects/event, queue_size: 1000}
+      attention: {source: attention/event, queue_size: 1000}
 
   # The web view: the live frame with detections, recent events with their
   # frames, http://192.168.1.104:8095. Part of the service by the user's
@@ -95,8 +98,8 @@ nodes:
     max_restarts: 5
     inputs:
       frame: {source: camera/frame, queue_size: 1}
-      camera: camera/event
-      motion: motion/event
-      faces: faces/event
-      objects: objects/event
-      attention: attention/event
+      camera: {source: camera/event, queue_size: 1000}
+      motion: {source: motion/event, queue_size: 1000}
+      faces: {source: faces/event, queue_size: 1000}
+      objects: {source: objects/event, queue_size: 1000}
+      attention: {source: attention/event, queue_size: 1000}

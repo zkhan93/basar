@@ -99,7 +99,9 @@ dataflow in the repo for both rules.
 ## 3. Events — every analyser's `event` output
 
 **Data:** a one-element Arrow `Utf8` array holding one JSON object: one
-event per message. Keys not listed here may be added; consumers must ignore
+event per message. **Every input fed by an `event` output is declared with
+`queue_size` of at least 100** (the dataflows use 1000): unlike a frame, a
+fact dropped is a fact lost. `protocol/tests/test_dataflows.py` checks this. Keys not listed here may be added; consumers must ignore
 keys they do not know.
 
 ### 3.1 Envelope
@@ -128,7 +130,7 @@ have `captured_ns`: the capture time of the frame the fact was computed from.
 | `unexplained_motion` | motion over nothing the faces or objects nodes are following (§3.4); once a second at most per place | `captured_ns`, `box`, `azimuth`, `elevation`, `amount`, `edge` |
 | `disappeared` | a track has not been seen for its timeout | `track`, `label`, `box`, `azimuth`, `elevation` (where it was last), `seen_s` |
 | `fingerprint` | the faces node embedded a face: when its track appears, then every 5 s | `captured_ns`, `track`, `model`, `vector` (unit length), `face_px` |
-| `health` | every 2 s, and once just before `bye` | `frames_received`, `frames_skipped`, `latency_ms: {p50, max}` (capture → event, over the period; `null` if no event); analysers that look only sometimes add `frames_analysed` |
+| `health` | every 2 s, and once just before `bye` | `frames_received`, `frames_skipped`, `latency_ms: {p50, max}` (capture → event, over the period; `null` if no event); analysers that look only sometimes add `frames_analysed`; nodes that follow tracks add `tracks`, the ids alive now |
 | `error` | anything wrong | `message` |
 | `bye` | last event before a clean exit | — |
 
@@ -144,6 +146,10 @@ have `captured_ns`: the capture time of the frame the fact was computed from.
   positive azimuth is moving left, positive elevation rising (AD-9).
 - `edge`: `"left"`, `"right"`, `"top"` or `"bottom"` when the region touches
   that side of the view (the thing may be mostly outside it), else `null`.
+- `tracks` (in `health`): a consumer that keeps tracks drops any track of
+  that node not listed. Since `moved` is not a heartbeat, a lost
+  `disappeared` — or a node restart — would otherwise leave a track alive
+  forever; this heals it within one health period.
 - `track`: an integer, unique per node for the node's lifetime — `(node,
   track)` names one thing. `label`: `"face"` from the faces node; one of the
   80 COCO names (`"person"`, `"cup"`, `"tv"` …) from the objects node.

@@ -51,6 +51,7 @@ impl Stats {
             frames_received: self.frames_received,
             frames_skipped: self.frames_skipped,
             frames_analysed: self.frames_analysed,
+            tracks: None,
             latency_ms: lat.last().map(|max| (lat[lat.len() / 2], *max)),
         }
     }

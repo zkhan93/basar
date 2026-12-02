@@ -94,6 +94,10 @@ pub struct Health {
     /// Frames a gated analyser actually looked at; `None` for analysers that
     /// look at every frame they get.
     pub frames_analysed: Option<u64>,
+    /// Nodes that follow tracks: the ids alive now. A consumer drops any track
+    /// of this node not listed — a lost `disappeared`, or a node restart,
+    /// heals within one health period instead of never.
+    pub tracks: Option<Vec<u64>>,
     /// Capture → event latency over the period: (p50, max) in ms, or `None`
     /// when no event about a frame was published in it.
     pub latency_ms: Option<(f64, f64)>,
@@ -182,6 +186,9 @@ impl Event {
                 });
                 if let Some(n) = h.frames_analysed {
                     body["frames_analysed"] = json!(n);
+                }
+                if let Some(ids) = &h.tracks {
+                    body["tracks"] = json!(ids);
                 }
                 ("health", body)
             }
@@ -290,6 +297,7 @@ mod tests {
             frames_received: 3,
             frames_skipped: 1,
             frames_analysed: None,
+            tracks: None,
             latency_ms: None,
         });
         let v: Value = serde_json::from_str(&h.encode(&from())).unwrap();

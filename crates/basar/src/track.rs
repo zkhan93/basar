@@ -95,6 +95,20 @@ impl Tracker {
         self.tracks.iter().filter(|t| t.settled).count()
     }
 
+    /// The ids of the settled tracks alive now, in order — what a node puts
+    /// in its `health`, so consumers can drop tracks whose `disappeared` they
+    /// never got (protocol/README.md §3.2).
+    pub fn live_ids(&self) -> Vec<u64> {
+        let mut ids: Vec<u64> = self
+            .tracks
+            .iter()
+            .filter(|t| t.settled)
+            .map(|t| t.id)
+            .collect();
+        ids.sort_unstable();
+        ids
+    }
+
     /// One analysed frame's detections at time `t` (seconds). `bearing` turns
     /// a box into (azimuth, elevation). Returns the track each detection
     /// belongs to, and what changed.
@@ -343,6 +357,16 @@ mod tests {
             (again[0], again[1], again[2]),
             (first[1], first[2], first[0])
         );
+    }
+
+    #[test]
+    fn live_ids_are_the_settled_tracks_only() {
+        let mut t = Tracker::new();
+        for i in 0..3 {
+            t.update(&[det(0.0)], i as f64 * 0.1, by_x);
+        }
+        t.update(&[det(0.0), det(300.0)], 0.3, by_x); // a second, unsettled
+        assert_eq!(t.live_ids(), vec![1]);
     }
 
     #[test]

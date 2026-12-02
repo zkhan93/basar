@@ -84,6 +84,8 @@ fn main() -> ExitCode {
                             stats.latency(*captured_ns);
                         }
                     }
+                } else if e["type"] == "health" {
+                    attention.health(&e);
                 } else {
                     attention.track_event(&e);
                 }

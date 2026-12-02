@@ -8,6 +8,9 @@
 #
 # Paths are relative to this file. Swap the scene with --scene; a real
 # camera node replaces `camera` from build step 5.
+# Event inputs carry facts, which must not be lost: queue_size 1000 (dora's
+# default of 10 dropped `disappeared` events in bursts, leaving stale tracks
+# in the web view). Frame inputs are the opposite: queue_size 1 (AD-4).
 nodes:
   - id: camera
     path: ../.venv/bin/python
@@ -36,15 +39,15 @@ nodes:
     path: ../crates/basar/target/release/basar-attention
     args: --camera ../protocol/fixtures/cameras/test-640x480.json
     inputs:
-      motion: motion/event
+      motion: {source: motion/event, queue_size: 1000}
     outputs: [event]
 
   - id: bridge
     path: ../crates/basar/target/release/basar-zmq-bridge
     args: --endpoint tcp://127.0.0.1:5560
     inputs:
-      motion: motion/event
-      attention: attention/event
+      motion: {source: motion/event, queue_size: 1000}
+      attention: {source: attention/event, queue_size: 1000}
 
   # A debugging view, and the one place pixels leave the dataflow: localhost
   # only (AD-2, AD-10). It encodes JPEGs only while a browser is watching.
@@ -53,6 +56,6 @@ nodes:
     args: ../nodes/webwatch.py --host 127.0.0.1 --port 8095
     inputs:
       frame: {source: camera/frame, queue_size: 1}
-      motion: motion/event
-      attention: attention/event
+      motion: {source: motion/event, queue_size: 1000}
+      attention: {source: attention/event, queue_size: 1000}
 

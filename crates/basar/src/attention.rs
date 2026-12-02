@@ -65,6 +65,17 @@ impl Attention {
         }
     }
 
+    /// A tracking node's `health`: forget its tracks that are not listed, in
+    /// case their `disappeared` was lost or the node restarted.
+    pub fn health(&mut self, e: &Value) {
+        let (Some(node), Some(ids)) = (e["node"].as_str(), e["tracks"].as_array()) else {
+            return;
+        };
+        let alive: Vec<u64> = ids.iter().filter_map(Value::as_u64).collect();
+        self.tracks
+            .retain(|(n, t), _| n != node || alive.contains(t));
+    }
+
     /// A `motion` event at time `t` (seconds): the unexplained regions in it,
     /// as events, minus places already reported in the last second.
     pub fn motion(&mut self, t: f64, e: &Value) -> Vec<Event> {
@@ -210,6 +221,16 @@ mod tests {
         a.track_event(&json!({"type": "disappeared", "node": "faces", "track": 3}));
         assert_eq!(a.live_tracks(), 0);
         assert_eq!(a.motion(0.0, &motion_at(&[[0.4, 0.4, 0.5, 0.5]])).len(), 1);
+    }
+
+    #[test]
+    fn health_listing_drops_tracks_whose_disappeared_was_lost() {
+        let mut a = Attention::new();
+        a.track_event(&appeared("objects", 1, [0.0, 0.0, 0.1, 0.1]));
+        a.track_event(&appeared("objects", 2, [0.5, 0.5, 0.6, 0.6]));
+        a.track_event(&appeared("faces", 1, [0.2, 0.2, 0.3, 0.3]));
+        a.health(&json!({"type": "health", "node": "objects", "tracks": [2]}));
+        assert_eq!(a.live_tracks(), 2, "objects 1 forgotten; faces 1 untouched");
     }
 
     #[test]
