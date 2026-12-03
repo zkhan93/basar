@@ -31,13 +31,29 @@ pub struct Args {
     pub max_fps: f64,
     /// `--detect-scale`: run the detector on a frame scaled by this (faces).
     pub detect_scale: f64,
+    /// `--look-while-tracking`: every frame (up to `--max-fps`) while a
+    /// track is live, not once a second (hands).
+    pub follow: bool,
+}
+
+/// What one analysed frame's tracking came to, for [`Analyser::after`].
+// This file is compiled into each node, and each reads only what it needs
+// (objects nothing, hands no `appeared`): unread there is not dead here.
+#[allow(dead_code)]
+pub struct Tracked<'a> {
+    /// The track of each detection, in the order `detect` returned them.
+    pub tracks: &'a [u64],
+    /// Tracks that became real in this frame.
+    pub appeared: &'a [u64],
+    /// Every settled track alive now: one not in here has not `appeared`.
+    pub live: &'a [u64],
 }
 
 /// The part that differs: one analysed frame → detections, plus any extra
-/// events for the tracks it saw (the faces node's fingerprints).
+/// events for the tracks it saw (faces: fingerprints; hands: poses).
 pub trait Analyser {
     fn detect(&mut self, frame: &Frame) -> Result<Vec<Detection>, String>;
-    fn after(&mut self, _frame: &Frame, _tracks: &[u64], _appeared: &[u64]) -> Vec<Event> {
+    fn after(&mut self, _frame: &Frame, _tracked: &Tracked) -> Vec<Event> {
         Vec::new()
     }
 }
@@ -54,6 +70,7 @@ pub fn parse(name: &'static str, threshold: f32, max_fps: f64) -> Result<Args, S
         gated: false,
         max_fps,
         detect_scale: 1.0,
+        follow: false,
     };
     while let Some(flag) = it.next() {
         let mut value = || it.next().ok_or_else(|| format!("{flag} needs a value"));
@@ -64,6 +81,7 @@ pub fn parse(name: &'static str, threshold: f32, max_fps: f64) -> Result<Args, S
             "--threads" => a.threads = value()?.parse().map_err(|_| "--threads: a number")?,
             "--threshold" => a.threshold = value()?.parse().map_err(|_| "--threshold: a number")?,
             "--look-on-motion" => a.gated = true,
+            "--look-while-tracking" => a.follow = true,
             "--max-fps" => a.max_fps = value()?.parse().map_err(|_| "--max-fps: a number")?,
             "--detect-scale" => {
                 a.detect_scale = value()?
@@ -120,7 +138,7 @@ pub fn run<A: Analyser>(
     });
 
     let started = Instant::now();
-    let mut gate = Gate::new(args.gated, args.max_fps);
+    let mut gate = Gate::new(args.gated, args.max_fps).following(args.follow);
     let mut tracker = Tracker::new();
     let mut stats = Stats::default();
     let mut next_health = Instant::now() + HEALTH_EVERY;
@@ -163,7 +181,13 @@ pub fn run<A: Analyser>(
                     })
                     .collect();
                 let mut out = report::events(&camera, frame.captured_ns, &detections, &changes);
-                out.extend(analyser.after(&frame, &tracks, &appeared));
+                let live = tracker.live_ids();
+                let tracked = Tracked {
+                    tracks: &tracks,
+                    appeared: &appeared,
+                    live: &live,
+                };
+                out.extend(analyser.after(&frame, &tracked));
                 for e in &out {
                     events.publish(e);
                 }

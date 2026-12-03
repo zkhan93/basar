@@ -129,7 +129,8 @@ Every event has:
 | `camera` | `camera.json`'s `id` |
 | `ts` | wall-clock seconds (float), when it was published — for humans and logs |
 
-Events **about a frame** (`motion`, `appeared`, `moved`, `fingerprint`) also
+Events **about a frame** (`motion`, `appeared`, `moved`, `fingerprint`,
+`hand_pose`) also
 have `captured_ns`: the capture time of the frame the fact was computed from.
 
 ### 3.2 Events in version 2
@@ -143,6 +144,7 @@ have `captured_ns`: the capture time of the frame the fact was computed from.
 | `unexplained_motion` | motion over nothing the faces or objects nodes are following (§3.4); once a second at most per place | `captured_ns`, `box`, `azimuth`, `elevation`, `amount`, `edge` |
 | `disappeared` | a track has not been seen for its timeout | `track`, `label`, `box`, `azimuth`, `elevation` (where it was last), `seen_s` |
 | `fingerprint` | the faces node embedded a face: when its track appears, then every 5 s | `captured_ns`, `track`, `model`, `vector` (unit length), `face_px` |
+| `hand_pose` | the hands node analysed a frame with a live hand in it: every such frame, for each hand that has `appeared` | `captured_ns`, `track`, `label: "hand"`, `side`, `side_score`, `confidence`, `box`, `azimuth`, `elevation`, `landmarks` |
 | `health` | every 2 s, and once just before `bye` | `frames_received`, `frames_skipped`, `latency_ms: {p50, max}` (capture → event, over the period; `null` if no event); analysers that look only sometimes add `frames_analysed`; nodes that follow tracks add `tracks`, the ids alive now |
 | `error` | anything wrong | `message` |
 | `bye` | last event before a clean exit | — |
@@ -165,13 +167,25 @@ have `captured_ns`: the capture time of the frame the fact was computed from.
   forever; this heals it within one health period.
 - `track`: an integer, unique per node for the node's lifetime — `(node,
   track)` names one thing. `label`: `"face"` from the faces node; one of the
-  80 COCO names (`"person"`, `"cup"`, `"tv"` …) from the objects node.
+  80 COCO names (`"person"`, `"cup"`, `"tv"` …) from the objects node;
+  `"hand"` from the hands node.
   `confidence`: the detector's score, 0–1.
 - `vector`: the face's fingerprint — numbers whose cosine similarity with
   another face's says whether it is the same person (above ~0.36 for SFace,
   the model named in `model`). Basar never names anyone: remembering and
   naming people is the robot core's job (AD-2). `face_px`: the face's width
   in pixels — below ~40, a fingerprint is a guess.
+- `landmarks` (in `hand_pose`): 21 points `[x, y, z]` in MediaPipe's order
+  — 0 the wrist; then thumb 1–4, index 5–8, middle 9–12, ring 13–16, little
+  17–20, each from its base to its tip. `x`, `y` are 0–1 of the image like
+  `box`; `z` is depth relative to the wrist in units of the image width,
+  smaller nearer the camera (rough: the model guesses it from one image).
+  `side`: `"left"` or `"right"`, the person's own hand; `side_score`, how
+  sure (0.5–1). It flickers frame to frame — take the majority over a
+  track. `confidence`: the landmark model's score that this is a hand.
+  A pose is a measurement, not a fact like `appeared`: it comes as often as
+  the node looks (up to the camera's rate while a hand is followed), and
+  gestures are recognised from it downstream (PLAN.md phase C).
 - `frames_received`: frames this node got, from its start. `frames_skipped`:
   the sum of `seq` gaps it saw — frames the camera dropped plus frames dora
   dropped while this node was busy.
@@ -183,19 +197,22 @@ A node ends cleanly when dora stops it or all its inputs close: final
 
 ### 3.3 Looking only when something moves
 
-The faces and objects nodes may take the motion node's `event` output as a
+The faces, objects and hands nodes may take the motion node's `event` output as a
 `motion` input. With it, they analyse a frame only while motion was seen in
 the last 2 s, once a second while they have live tracks, and every 5 s
 regardless — so a still, empty room costs almost nothing, and a person
 sitting still is still followed. Without it, they analyse whenever they are
 free. Track timeouts count only time spent looking: a track is not lost
-because nobody looked.
+because nobody looked. The hands node also takes `--look-while-tracking`:
+while it follows a hand it looks at every frame (up to its `--max-fps`),
+since a gesture lasts a few hundred milliseconds and a hand held still in a
+pose makes no motion.
 
 ### 3.4 Motion with a name, and motion without one
 
 Raw `motion` says pixels changed; on its own it cannot say *what* moved. The
 `attention` node joins it with the tracks the faces and objects nodes are
-following. A motion region that overlaps a live track (by 20% of the smaller
+following (and the hands node: a moving hand is named too). A motion region that overlaps a live track (by 20% of the smaller
 box) is that track moving, and is already on the track as `moved` with its
 velocity. A region that overlaps nothing known is published as
 `unexplained_motion`: something moved that Basar cannot name yet — often at

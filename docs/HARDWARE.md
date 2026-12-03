@@ -15,7 +15,7 @@ only `cameras/pi-bot-imx708-wide.json` and the camera's settings in
 | Detected as | `imx708_wide`, by `camera_auto_detect=1`. The seller's note (set it to 0 and add `dtoverlay=imx708`) forces the same driver by hand; not needed here, so `config.txt` is unchanged |
 | Modes | 1536×864, 2304×1296, 4608×2592, all 30 fps, all 16:9 full field |
 | Basar uses | 640×360 at 15 fps — 16:9, so the whole width; 640×480 would crop the sides |
-| Capture settings | `--autofocus-mode continuous --rotation 180` (the module sits upside down on the desk; change when mounted on the robot) |
+| Capture settings | `--autofocus-mode continuous`. Until 2026-12-03 also `--rotation 180`, while the module sat upside down on the desk; the user remounted it the right way up and the flip was removed |
 | Intrinsics | fx = fy = 259 px from the datasheet FOV — **not measured**, and a wide lens has strong barrel distortion that protocol 2 ignores: bearings are good near the centre, worse at the edges until step 6 calibrates it |
 | Running | camera 15 fps, motion on every frame, ~10–17 ms read to event (a smaller frame than before) |
 | Cost with faces and objects (2026-12-01) | someone moving at the desk, nobody on the web view: faces 34%, objects 37%, dora 38%, camera node 31%, `libcamera-vid` 16%, web view 18%, motion 11% — all of Basar ~1.9 of 4 cores and ~530 MB; Raneen 72%. A browser on the web view adds ~20–30%. Settings in `dataflows/pi-bot.yml`; why in AD-13 |

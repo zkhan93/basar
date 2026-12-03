@@ -24,6 +24,10 @@ pub struct Gate {
     min_interval: Duration,
     last_motion: Option<Instant>,
     last_look: Option<Instant>,
+    /// Look at every frame (up to `max_fps`) while something is followed,
+    /// not once a second: hands, whose gestures need every frame, and which
+    /// can hold still in a pose without making motion.
+    follow: bool,
 }
 
 impl Gate {
@@ -37,7 +41,14 @@ impl Gate {
             },
             last_motion: None,
             last_look: None,
+            follow: false,
         }
+    }
+
+    /// See [`Gate::follow`]'s field: every frame while tracking.
+    pub fn following(mut self, follow: bool) -> Gate {
+        self.follow = follow;
+        self
     }
 
     pub fn motion(&mut self, now: Instant) {
@@ -54,6 +65,7 @@ impl Gate {
         let yes = !self.enabled
             || self.last_look.is_none()
             || since(self.last_motion).is_some_and(|d| d < AFTER_MOTION)
+            || (tracking && self.follow)
             || (tracking && since(self.last_look).is_some_and(|d| d >= WHILE_TRACKING))
             || since(self.last_look).is_some_and(|d| d >= AT_LEAST);
         if yes {
@@ -116,5 +128,21 @@ mod tests {
         g.look(t0, true);
         assert!(!g.look(at(t0, 0.5), true));
         assert!(g.look(at(t0, 1.0), true));
+    }
+
+    #[test]
+    fn following_looks_at_every_frame_while_tracking_up_to_the_cap() {
+        let t0 = Instant::now();
+        let mut g = Gate::new(true, 10.0).following(true);
+        assert!(g.look(t0, false), "the first look");
+        assert!(!g.look(at(t0, 0.05), true), "capped at 10 a second");
+        assert!(
+            g.look(at(t0, 0.1), true),
+            "tracking: no need to wait a second"
+        );
+        assert!(
+            !g.look(at(t0, 0.3), false),
+            "nothing followed: back to the gate"
+        );
     }
 }

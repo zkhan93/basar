@@ -34,8 +34,8 @@ user, 2026-12-03).
 | ✓ A6 | Measure: Pi load before/after, LAN bandwidth, capture → event latency | numbers in HARDWARE.md and the log |
 
 **Left open**
-- **The user:** the laptop's address is DHCP (192.168.1.103 today) and
-  pi-bot dials it — give it a reservation on the router. And
+- ~~The laptop's address~~ — both the laptop and pi-bot have static DHCP
+  leases on the router (the user, 2026-12-03). Still the user's call:
   `loginctl enable-linger` if the server should run without a login.
 - Not yet tested: a Pi reboot, the laptop sleeping and waking, Wi-Fi
   dropping. The services restart themselves; whether the dataflow comes
@@ -45,7 +45,8 @@ user, 2026-12-03).
 
 ## Phase B — Hands
 
-**Status: next**
+**Status: in progress** (2026-12-03) — B1–B3 done and running; B4 has the
+rate and cost, range still to measure.
 
 `basar-hands`: a Rust node on ONNX Runtime, like `basar-faces`. MediaPipe's
 two hand models from the OpenCV model zoo — a palm detector, then a 21-point
@@ -55,10 +56,16 @@ lost. Gated by motion; fast only while a hand is in view.
 
 | # | Step | Done when |
 | --- | --- | --- |
-| B1 | Fetch and check the models (`tools/fetch-models.sh`) | sha256 pinned |
-| B2 | The node: `appeared` / `disappeared` with `label: "hand"`, and a `hand_pose` event per analysed frame (left/right, 21 points, `captured_ns`) | conformance contract cases pass |
-| B3 | The web view draws the 21 points | seen live |
+| ✓ B1 | Fetch and check the models (`tools/fetch-models.sh`) | sha256 pinned |
+| ✓ B2 | The node: `appeared` / `disappeared` with `label: "hand"`, and a `hand_pose` event per analysed frame (left/right, 21 points, `captured_ns`) | conformance contract cases pass |
+| ✓ B3 | The web view draws the 21 points | seen live |
 | B4 | Measure: rate while a hand is up, CPU on the server, range — at what distance a hand is still found in 640×360 | numbers here; decides whether B needs a closer crop or more resolution |
+
+**Measured so far:** ~0.8 of a laptop core with two hands followed; 27–33 ms
+capture → `hand_pose`; 12 looks a second while tracking after raising the
+cap (was ~10 at a cap of 15). **Still to do:** range (the user stepping back
+from the camera), and track churn with the tracking hint, which needs a
+hand waved about in view.
 
 ## Phase C — Gestures: a wake pose, then a command
 

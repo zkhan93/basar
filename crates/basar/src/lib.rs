@@ -22,6 +22,7 @@
 //! | [`gate`] | when a model node should look: after motion, while tracking, every 5 s |
 //! | [`imgops`] | resize, and the warp that straightens a face |
 //! | [`models`] | YuNet, SFace and NanoDet-Plus on ONNX Runtime (AD-13) |
+//! | [`hands`] | MediaPipe palm detection + 21 hand landmarks, and the turned hand region |
 //! | [`report`] | tracker changes → `appeared` / `moved` / `disappeared` events |
 //!
 //! The binaries in `src/bin/` are the nodes; each is a plain loop (AD-11).
@@ -31,6 +32,7 @@ pub mod camera;
 pub mod event;
 pub mod frame;
 pub mod gate;
+pub mod hands;
 pub mod health;
 pub mod imgops;
 pub mod jpeg;

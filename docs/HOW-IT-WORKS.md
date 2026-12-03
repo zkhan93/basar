@@ -544,5 +544,6 @@ subscriber has finished connecting, so a watcher started late misses
 | know what hardware it runs on | `docs/HARDWARE.md`, `cameras/*.json` |
 | change how the Pi's camera is read | `crates/basar/src/bin/basar-camera-libcamera.rs`, `yuv.rs` (AD-12) |
 | run it on the robot (AD-15) | `dataflows/robot.yml`; laptop: `tools/install-server.sh`, `systemd/laptop/`; pi-bot: `tools/build-nodes.sh --pi`, `tools/deploy-pi.sh`, `systemd/basar-daemon.service` |
+| hands and their 21 points | `crates/basar/src/hands.rs`, `bin/basar-hands.rs` (PLAN.md phase B) |
 | frames between machines | `basar-camera-libcamera --encoding jpeg`, `bin/basar-decode.rs`, `jpeg.rs` (protocol §2.3) |
 | everything on the Pi again | `tools/deploy-pi.sh --standalone`, `dataflows/pi-bot.yml`, `systemd/basar.service` |

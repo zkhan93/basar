@@ -53,6 +53,21 @@ pub enum Event {
         vector: Vec<f32>,
         face_px: f64,
     },
+    /// A followed hand's 21 points at one moment (PLAN.md phase B): what
+    /// gestures are recognised from. Points are 0–1 of the image (x, y) and
+    /// depth relative to the wrist (z, in units of the image width).
+    HandPose {
+        captured_ns: u64,
+        track: u64,
+        /// The person's hand: "left" or "right", and how sure.
+        side: &'static str,
+        side_score: f32,
+        presence: f32,
+        bbox: [f64; 4],
+        azimuth: f64,
+        elevation: f64,
+        landmarks: Vec<[f64; 3]>,
+    },
     Health(Health),
     Error {
         message: String,
@@ -174,6 +189,26 @@ impl Event {
                     "captured_ns": captured_ns, "track": track, "model": model,
                     "vector": vector.iter().map(|v| round4(*v as f64)).collect::<Vec<_>>(),
                     "face_px": round1(*face_px),
+                }),
+            ),
+            Event::HandPose {
+                captured_ns,
+                track,
+                side,
+                side_score,
+                presence,
+                bbox,
+                azimuth,
+                elevation,
+                landmarks,
+            } => (
+                "hand_pose",
+                json!({
+                    "captured_ns": captured_ns, "track": track, "label": "hand",
+                    "side": side, "side_score": round4(*side_score as f64),
+                    "confidence": round4(*presence as f64), "box": bbox.map(round4),
+                    "azimuth": round1(*azimuth), "elevation": round1(*elevation),
+                    "landmarks": landmarks.iter().map(|p| p.map(round4)).collect::<Vec<_>>(),
                 }),
             ),
             Event::Health(h) => {

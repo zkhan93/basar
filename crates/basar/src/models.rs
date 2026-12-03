@@ -6,6 +6,9 @@
 //! | SFace (2021dec) | a face's 128-number fingerprint | OpenCV model zoo, Apache-2.0 |
 //! | NanoDet-Plus-m 320 | 80 COCO objects | RangiLyu/nanodet, Apache-2.0 |
 //!
+//! The hand models (MediaPipe's palm detector and hand landmarks) are in
+//! [`crate::hands`], which uses the runtime and helpers here.
+//!
 //! Chosen by measuring on pi-bot (docs/HARDWARE.md). Pre- and post-processing
 //! follow each model's reference code (OpenCV's FaceDetectorYN and
 //! FaceRecognizerSF, NanoDet's demo), and were checked against them in
@@ -41,7 +44,7 @@ impl Runtime {
         Ok(Runtime { env })
     }
 
-    fn session(&self, model: &Path, threads: usize) -> Result<Session, String> {
+    pub(crate) fn session(&self, model: &Path, threads: usize) -> Result<Session, String> {
         let fail = |e: ort::Error| format!("model {}: {e}", model.display());
         Session::builder(&self.env)
             .map_err(fail)?
@@ -74,8 +77,9 @@ fn find_library(path: &Path) -> Result<std::path::PathBuf, String> {
         .ok_or_else(|| format!("no libonnxruntime.so* in {}", path.display()))
 }
 
-/// Runs a session on one NCHW float tensor and copies out the named outputs.
-fn run(
+/// Runs a session on one float tensor (NCHW, or NHWC for the MediaPipe
+/// hand models) and copies out the named outputs.
+pub(crate) fn run(
     session: &mut Session,
     input: &str,
     shape: [usize; 4],
@@ -449,6 +453,7 @@ impl NanoDet {
             let s: Vec<_> = idx.iter().map(|&k| scores[k]).collect();
             for keep in nms(&b, &s, 0.5) {
                 out.push(Detection {
+                    follows: None,
                     bbox: b[keep],
                     score: s[keep],
                     label: name.to_string(),

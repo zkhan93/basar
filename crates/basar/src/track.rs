@@ -27,6 +27,13 @@ pub struct Detection {
     pub bbox: [f64; 4],
     pub score: f32,
     pub label: String,
+    /// The track this detection is known to continue, when the detector
+    /// knows better than box overlap: the hands node looks for each hand
+    /// where the last frame's landmarks put it, so the hand it finds there
+    /// *is* that track, however far it moved. Matched before any overlap;
+    /// ignored if the track is gone or has another label. `None`: match by
+    /// overlap (faces, objects, and hands found afresh by the palm detector).
+    pub follows: Option<u64>,
 }
 
 /// What a tracker update says happened.
@@ -119,11 +126,14 @@ impl Tracker {
         bearing: impl Fn(&[f64; 4]) -> (f64, f64),
     ) -> (Vec<u64>, Vec<Change>) {
         // Every (track, detection) pair of the same label that overlaps
-        // enough, best first; each side used once.
+        // enough, best first; each side used once. A detection that says
+        // which track it follows pairs with it first, whatever the overlap.
         let mut pairs: Vec<(f64, usize, usize)> = Vec::new();
         for (ti, track) in self.tracks.iter().enumerate() {
             for (di, d) in detections.iter().enumerate() {
-                if d.label == track.label {
+                if d.label == track.label && d.follows == Some(track.id) {
+                    pairs.push((f64::INFINITY, ti, di));
+                } else if d.label == track.label {
                     let overlap = iou(&track.bbox, &d.bbox);
                     if overlap >= MATCH_IOU {
                         pairs.push((overlap, ti, di));
@@ -253,6 +263,7 @@ mod tests {
             bbox: [x, 10.0, x + 40.0, 50.0],
             score: 0.9,
             label: "face".into(),
+            follows: None,
         }
     }
 
@@ -375,5 +386,30 @@ mod tests {
         assert_eq!(iou(&a, &a), 1.0);
         assert_eq!(iou(&a, &[20.0, 20.0, 30.0, 30.0]), 0.0);
         assert!((iou(&a, &[5.0, 0.0, 15.0, 10.0]) - 1.0 / 3.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_detection_that_says_which_track_it_follows_keeps_that_id_however_far_it_moved() {
+        let mut t = Tracker::new();
+        let (first, _) = t.update(&[det(0.0)], 0.0, by_x);
+        // 300 px in one frame: no overlap at all, so by overlap a new track…
+        let (jumped, _) = t.update(&[det(300.0)], 0.1, by_x);
+        assert_ne!(jumped[0], first[0]);
+        // …but a detection that follows the track stays it.
+        let mut t = Tracker::new();
+        let (first, _) = t.update(&[det(0.0)], 0.0, by_x);
+        let far = Detection {
+            follows: Some(first[0]),
+            ..det(300.0)
+        };
+        let (kept, _) = t.update(&[far], 0.1, by_x);
+        assert_eq!(kept[0], first[0]);
+        // A hint naming a track that does not exist is just ignored.
+        let ghost = Detection {
+            follows: Some(999),
+            ..det(600.0)
+        };
+        let (new, _) = t.update(&[ghost], 0.2, by_x);
+        assert_ne!(new[0], 999);
     }
 }

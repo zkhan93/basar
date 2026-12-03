@@ -8,6 +8,54 @@ is a new entry.
 
 ---
 
+## 2026-12-03 — Phase B: hands
+
+**Built**
+- `hands.rs`: MediaPipe's palm detector (192×192) and hand landmarks
+  (224×224), from the OpenCV model zoo (Apache-2.0), on ONNX Runtime. The
+  zoo's reference crops the hand in five steps and undoes them in five
+  more; here the hand region is one turned square (`Roi`) and one affine
+  warp, with MediaPipe's constants (palm → region: half a palm towards the
+  fingers, 2.6 palms across; landmarks → region: a tenth up, twice across).
+  The 2016 palm anchors are generated, not copied — identical to the zoo's
+  table to 1e-7.
+- `basar-hands`: the shared analyser loop. Palms are searched only with no
+  hand followed, or once a second while fewer than two are; each followed
+  hand is looked for where its last landmarks put it. A `hand_pose` per
+  analysed frame per live hand: 21 points, side, box, bearing (protocol
+  §3.2). `--look-while-tracking`: every frame while a hand is followed (a
+  pose held still makes no motion to open the gate).
+- `Detection::follows`: a detection may name the track it continues, and
+  the tracker pairs it first, whatever the overlap. Hands use it — the
+  region they were found in came from that track.
+- Attention takes boxes from `hand_pose` too; the web view draws hands in
+  pink with their bones; `fetch-models.sh` pins both models.
+- Contract cases: hands 6/6; faces and objects still 6/6 after the shared
+  loop changed.
+
+**Measured**
+- Landmarks sit on the fingers in the live view (checked on captured
+  frames). ~0.8 of a laptop core with two hands; 27–33 ms capture → pose.
+- Left/right: MediaPipe's docs say the model expects mirrored images; it
+  does not need flipping here. With the user's right hand raised, the raw
+  score said "right" in 58 of 80 poses, median 0.91. It flickers, so
+  consumers should take the majority over a track.
+
+**Went wrong, and the fix**
+- `--max-fps 15` with a 15 fps camera looked at only ~10 frames a second:
+  a frame arriving a few ms under 66 ms after the last look was skipped.
+  The hands node is capped at 20 instead.
+- Hand tracks churned (ids 56 → 61 in six seconds): a quick hand overlapped
+  its last box too little for the tracker. Fixed with `follows`; to be
+  re-measured with a hand moving.
+- A first left/right flip, from MediaPipe's docs, was wrong (above).
+- A build failed because files changed under it mid-compile; rebuilt.
+- The camera was remounted the right way up by the user: `--rotation 180`
+  removed from both dataflows. (A 180° rotation never mirrors, so it never
+  swapped left and right hands — that was the flip above.)
+
+---
+
 ## 2026-12-03 — Phase A: eyes on the Pi, brains on the server
 
 **Decided** (AD-15): pi-bot keeps only the camera; every analyser moves to

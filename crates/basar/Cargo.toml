@@ -35,6 +35,10 @@ name = "basar-faces"
 path = "src/bin/basar-faces.rs"
 
 [[bin]]
+name = "basar-hands"
+path = "src/bin/basar-hands.rs"
+
+[[bin]]
 name = "basar-objects"
 path = "src/bin/basar-objects.rs"
 

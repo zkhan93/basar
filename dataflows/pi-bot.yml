@@ -14,7 +14,7 @@ nodes:
     path: ../bin/basar-camera-libcamera
     args: >-
       --camera ../cameras/pi-bot-imx708-wide.json --fps 15
-      --extra "--autofocus-mode continuous --rotation 180"
+      --extra "--autofocus-mode continuous"
     outputs: [frame, event]
     restart_policy: on-failure
     max_restarts: 5

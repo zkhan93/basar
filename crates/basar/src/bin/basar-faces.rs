@@ -28,7 +28,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use analyser::Analyser;
+use analyser::{Analyser, Tracked};
 use basar::event::Event;
 use basar::frame::Frame;
 use basar::imgops;
@@ -84,6 +84,7 @@ impl Analyser for Faces {
             .seen
             .iter()
             .map(|f| Detection {
+                follows: None,
                 bbox: f.bbox,
                 score: f.score,
                 label: "face".into(),
@@ -91,7 +92,8 @@ impl Analyser for Faces {
             .collect())
     }
 
-    fn after(&mut self, frame: &Frame, tracks: &[u64], appeared: &[u64]) -> Vec<Event> {
+    fn after(&mut self, frame: &Frame, tracked: &Tracked) -> Vec<Event> {
+        let (tracks, appeared) = (tracked.tracks, tracked.appeared);
         let (w, h) = (frame.width as usize, frame.height as usize);
         let now = Instant::now();
         let mut out = Vec::new();

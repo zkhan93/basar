@@ -33,7 +33,7 @@ nodes:
     args: >-
       --camera ../cameras/pi-bot-imx708-wide.json --fps 15
       --encoding jpeg --quality 80
-      --extra "--autofocus-mode continuous --rotation 180"
+      --extra "--autofocus-mode continuous"
     outputs: [frame, event]
     restart_policy: on-failure
     max_restarts: 5
@@ -97,6 +97,27 @@ nodes:
     restart_policy: on-failure
     max_restarts: 5
 
+  # Hands (PLAN.md phase B): MediaPipe's palm detector and 21 landmarks.
+  # Found on motion like the others, then followed at every frame while a
+  # hand is in view (--look-while-tracking): gestures need every frame, and
+  # a hand held still in a pose makes no motion.
+  - id: hands
+    deploy: {machine: laptop, working_dir: /home/zeeshan/repos/basar/dataflows}
+    path: ../crates/basar/target/release/basar-hands
+    # --max-fps 20, above the camera's 15: a cap at exactly 15 skipped every
+    # frame that arrived a few ms early, and looked at ~10 a second.
+    args: >-
+      --max-fps 20
+      --camera ../cameras/pi-bot-imx708-wide.json --models ../models
+      --onnxruntime ../.venv/lib/python3.12/site-packages/onnxruntime/capi
+      --threads 2 --look-on-motion --look-while-tracking
+    inputs:
+      frame: {source: decode/frame, queue_size: 1}
+      motion: {source: motion/event, queue_size: 1000}
+    outputs: [event]
+    restart_policy: on-failure
+    max_restarts: 5
+
   # Motion joined with tracks: what moved that nothing known explains (§3.4).
   - id: attention
     deploy: {machine: laptop, working_dir: /home/zeeshan/repos/basar/dataflows}
@@ -106,6 +127,7 @@ nodes:
       motion: {source: motion/event, queue_size: 1000}
       faces: {source: faces/event, queue_size: 1000}
       objects: {source: objects/event, queue_size: 1000}
+      hands: {source: hands/event, queue_size: 1000}
     outputs: [event]
     restart_policy: on-failure
     max_restarts: 5
@@ -121,6 +143,7 @@ nodes:
       motion: {source: motion/event, queue_size: 1000}
       faces: {source: faces/event, queue_size: 1000}
       objects: {source: objects/event, queue_size: 1000}
+      hands: {source: hands/event, queue_size: 1000}
       attention: {source: attention/event, queue_size: 1000}
 
   # The web view, on every interface with no login, as it was on the Pi by
@@ -138,4 +161,5 @@ nodes:
       motion: {source: motion/event, queue_size: 1000}
       faces: {source: faces/event, queue_size: 1000}
       objects: {source: objects/event, queue_size: 1000}
+      hands: {source: hands/event, queue_size: 1000}
       attention: {source: attention/event, queue_size: 1000}

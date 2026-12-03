@@ -49,8 +49,35 @@ BOX_FRESH_NS = 300_000_000  # a box is drawn on the live view for 0.3 s
 # very frame an event names; the nearest one within this is shown instead.
 NEAREST_NS = 150_000_000
 MOTION, FACE, OBJECT, UNKNOWN = (255, 196, 0), (80, 200, 255), (120, 255, 120), (255, 70, 70)
+HAND = (255, 140, 220)
+# The 21 hand points joined as bones: the palm, then each finger from its base.
+BONES = [
+    (0, 1),
+    (1, 2),
+    (2, 3),
+    (3, 4),
+    (0, 5),
+    (5, 6),
+    (6, 7),
+    (7, 8),
+    (5, 9),
+    (9, 10),
+    (10, 11),
+    (11, 12),
+    (9, 13),
+    (13, 14),
+    (14, 15),
+    (15, 16),
+    (13, 17),
+    (0, 17),
+    (17, 18),
+    (18, 19),
+    (19, 20),
+]
 UNEXPLAINED_FRESH_NS = 1_000_000_000  # unexplained motion stays drawn for 1 s
-TRACK_EVENTS = {"appeared", "moved"}  # a live track's latest box, kept until it disappears
+# A live track's latest box, kept until it disappears; a hand's latest pose
+# replaces it every frame the hands node looks.
+TRACK_EVENTS = {"appeared", "moved", "hand_pose"}
 
 
 # ── the pure parts ────────────────────────────────────────────────────────
@@ -72,8 +99,8 @@ class Policy:
     def keep(self, e: dict) -> str | None:
         """A note for the history entry if `e` should be kept, else None."""
         kind = e.get("type")
-        if kind in ("health", "moved", "fingerprint"):
-            return None  # health is the status bar; moved is the live view
+        if kind in ("health", "moved", "fingerprint", "hand_pose"):
+            return None  # health is the status bar; moved and poses are the live view
         if kind != "motion":
             return ""
         self.last_motion_ns = time.monotonic_ns()
@@ -126,6 +153,13 @@ def draw(
         x0, y0, x1, y1 = box[0] * W, box[1] * H, box[2] * W, box[3] * H
         colour = colour_of(e)
         pen.rectangle([x0, y0, x1 - 1, y1 - 1], outline=colour, width=max(2, round(2 * scale)))
+        points = [(p[0] * W, p[1] * H) for p in e.get("landmarks") or []]
+        if len(points) == 21:
+            for a, b in BONES:
+                pen.line([points[a], points[b]], fill=colour, width=max(1, round(2 * scale)))
+            for x, y in points:
+                r = max(1.5, 2.5 * scale)
+                pen.ellipse([x - r, y - r, x + r, y + r], fill=(255, 255, 255))
         if not labels or (e.get("type") == "motion" and "azimuth" not in e):
             continue
         name = e.get("label") or e.get("type")
@@ -133,6 +167,8 @@ def draw(
             name = "?" + (f" at {e['edge']} edge" if e.get("edge") else "")
         if "track" in e:
             name = f"{name} {e['track']}"
+        if e.get("side"):
+            name = f"{e['side']} {name}"
         label = f"{name} {side(float(e.get('azimuth', 0)))}"
         speed = e.get("velocity_dps")
         if speed and abs(speed[0]) >= 1:
@@ -157,6 +193,8 @@ def colour_of(e: dict) -> tuple[int, int, int]:
         return MOTION
     if e.get("type") == "unexplained_motion":
         return UNKNOWN
+    if e.get("label") == "hand":
+        return HAND
     return FACE if e.get("label") == "face" else OBJECT
 
 

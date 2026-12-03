@@ -52,7 +52,9 @@ impl Attention {
         };
         let key = (node.to_string(), track);
         match e["type"].as_str() {
-            Some("appeared" | "moved") => {
+            // A hand's pose comes every frame its node looks, with its box:
+            // fresher than `moved`, which waits for a 2° move.
+            Some("appeared" | "moved" | "hand_pose") => {
                 if let Some(b) = bbox(&e["box"]) {
                     let label = e["label"].as_str().unwrap_or("?").to_string();
                     self.tracks.insert(key, (label, b));
