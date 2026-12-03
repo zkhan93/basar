@@ -46,8 +46,15 @@ is a new entry.
   looks a second. Before the hint the same gave ids 56 → 61.
 - But poses covered only ~5 s of the 30 s test: either the waving was
   brief, or a blurred hand is lost and not re-found. Unresolved.
-- Range: not measured — the user stayed seated (~0.6 m by face size). At
-  that distance a hand is 30–70 px wide and is found.
+- Range, first try: not measured — the user stayed seated (~0.6 m by face
+  size); it gave no live feedback, so they could not tell what to do.
+- Range, second try, with `tools/hand-range.py` in a terminal tab: a guided
+  countdown per distance and a live line four times a second (HAND FOUND
+  in green / no hand in red, its size, the estimated distance). Found in
+  73 / 65 / 69 / 18% of frames at the 1 / 2 / 3 / 4 m stepped; hand 81 /
+  50 / 26 / 20 px. Both hands found at the doorway. The face-size distance
+  disagreed (0.7–1.7 m): fx is unmeasured (step 6). A false hand on the
+  user's face showed once — phase C must not trust a single frame.
 
 **Went wrong, and the fix**
 - `--max-fps 15` with a 15 fps camera looked at only ~10 frames a second:

@@ -45,8 +45,7 @@ user, 2026-12-03).
 
 ## Phase B — Hands
 
-**Status: in progress** (2026-12-03) — B1–B3 done and running; B4 has the
-rate and cost, range still to measure.
+**Status: done** (2026-12-03) — running; range measured, with caveats below.
 
 `basar-hands`: a Rust node on ONNX Runtime, like `basar-faces`. MediaPipe's
 two hand models from the OpenCV model zoo — a palm detector, then a 21-point
@@ -59,16 +58,26 @@ lost. Gated by motion; fast only while a hand is in view.
 | ✓ B1 | Fetch and check the models (`tools/fetch-models.sh`) | sha256 pinned |
 | ✓ B2 | The node: `appeared` / `disappeared` with `label: "hand"`, and a `hand_pose` event per analysed frame (left/right, 21 points, `captured_ns`) | conformance contract cases pass |
 | ✓ B3 | The web view draws the 21 points | seen live |
-| B4 | Measure: rate while a hand is up, CPU on the server, range — at what distance a hand is still found in 640×360 | numbers here; decides whether B needs a closer crop or more resolution |
+| ✓ B4 | Measure: rate while a hand is up, CPU on the server, range — at what distance a hand is still found in 640×360 | numbers here; decides whether B needs a closer crop or more resolution |
 
 **Measured so far:** ~0.8 of a laptop core with two hands followed; 27–33 ms
 capture → `hand_pose`; 15 looks a second while tracking (the camera's
 rate). With the tracking hint, a waved hand stayed one track (69 poses, all
 labelled "right") where before it churned through five or six.
-**Still to do:** range — at desk distance (~0.6 m) a hand is 30–70 px wide
-and found; 2–4 m is unmeasured (the first try stayed at the desk). Also
-open: a quickly waved hand was followed for only ~5 s of a 30 s test, so
-whether a blurred hand is lost and not re-found needs a second look.
+**Range** (`tools/hand-range.py`, guided, the user stepping back): an open
+palm is found in ~70% of frames at the 1, 2 and 3 m the user stepped (81,
+50, 26 px wide), and 18% at 4 m (~20 px). So gestures work across a room
+to about 3 m at 640×360; beyond that a hand is too few pixels. Distances
+are the user's steps — the face-size estimate said 0.7–1.7 m, which says
+the camera file's unmeasured fx is off, or the steps were short (step 6).
+
+**Open, carried into phase C:**
+- A false hand on a face was seen once (3 m frame): the wake pose must be
+  held, and a single-frame hand never counts.
+- A quickly waved hand was followed for only ~5 s of a 30 s test; whether
+  a blurred hand is lost and not re-found is unresolved.
+- Beyond 3 m: a closer, higher-resolution crop around a person (the sensor
+  has 1536×864 and more) would be the fix, when needed.
 
 ## Phase C — Gestures: a wake pose, then a command
 
