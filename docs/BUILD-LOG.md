@@ -51,10 +51,14 @@ is a new entry.
 - Range, second try, with `tools/hand-range.py` in a terminal tab: a guided
   countdown per distance and a live line four times a second (HAND FOUND
   in green / no hand in red, its size, the estimated distance). Found in
-  73 / 65 / 69 / 18% of frames at the 1 / 2 / 3 / 4 m stepped; hand 81 /
-  50 / 26 / 20 px. Both hands found at the doorway. The face-size distance
-  disagreed (0.7–1.7 m): fx is unmeasured (step 6). A false hand on the
+  73 / 65 / 69 / 18% of frames at the 1 / 2 / 3 / 4 m asked; hand 81 /
+  50 / 26 / 20 px. Both hands found at the doorway. A false hand on the
   user's face showed once — phase C must not trust a single frame.
+- **Correction** (the user, right after): they did not move between the
+  first two steps, nor reach the distances asked. The face-size estimate
+  (0.7 / 0.8 / 1.1–1.3 / 1.7 m) is the real distance, so fx = 259 looks
+  right, and the hand is **reliable only to ~1.3 m, 18% at ~1.7 m** — not
+  "to 3 m", as first written in PLAN and HARDWARE (corrected there).
 
 **Went wrong, and the fix**
 - `--max-fps 15` with a 15 fps camera looked at only ~10 frames a second:

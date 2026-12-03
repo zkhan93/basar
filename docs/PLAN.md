@@ -45,7 +45,8 @@ user, 2026-12-03).
 
 ## Phase B — Hands
 
-**Status: done** (2026-12-03) — running; range measured, with caveats below.
+**Status: done** (2026-12-03) — running. Range is short: reliable to
+~1.3 m (below); a closer crop for farther hands is a follow-up.
 
 `basar-hands`: a Rust node on ONNX Runtime, like `basar-faces`. MediaPipe's
 two hand models from the OpenCV model zoo — a palm detector, then a 21-point
@@ -64,20 +65,23 @@ lost. Gated by motion; fast only while a hand is in view.
 capture → `hand_pose`; 15 looks a second while tracking (the camera's
 rate). With the tracking hint, a waved hand stayed one track (69 poses, all
 labelled "right") where before it churned through five or six.
-**Range** (`tools/hand-range.py`, guided, the user stepping back): an open
-palm is found in ~70% of frames at the 1, 2 and 3 m the user stepped (81,
-50, 26 px wide), and 18% at 4 m (~20 px). So gestures work across a room
-to about 3 m at 640×360; beyond that a hand is too few pixels. Distances
-are the user's steps — the face-size estimate said 0.7–1.7 m, which says
-the camera file's unmeasured fx is off, or the steps were short (step 6).
+**Range** (`tools/hand-range.py`, guided): an open palm is found in ~70% of
+frames to ~1.3 m (hand 26–81 px wide) and in 18% at ~1.7 m (~20 px).
+Distances are from the face's size (fx = 259): the user confirmed they did
+not move between the first two steps and did not reach the distances
+asked, so the face estimate, not the steps, is the one to trust. **At
+640×360, gestures work to about 1.3 m** — enough at a desk, short for
+across a room.
 
 **Open, carried into phase C:**
 - A false hand on a face was seen once (3 m frame): the wake pose must be
   held, and a single-frame hand never counts.
 - A quickly waved hand was followed for only ~5 s of a 30 s test; whether
   a blurred hand is lost and not re-found is unresolved.
-- Beyond 3 m: a closer, higher-resolution crop around a person (the sensor
-  has 1536×864 and more) would be the fix, when needed.
+- **Beyond ~1.5 m**: a hand is too few pixels at 640×360. The fix is
+  resolution where the hand is: a higher-resolution crop around a person
+  (the sensor gives 1536×864 and more), or a second, narrower stream —
+  worth deciding before gestures are used across a room.
 
 ## Phase C — Gestures: a wake pose, then a command
 
