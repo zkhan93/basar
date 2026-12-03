@@ -122,7 +122,7 @@ class Analyser:
                     "amount": amount,
                 }
                 self.emit("motion", captured_ns=captured_ns, regions=[region], **region)
-                self.latencies.append((time.monotonic_ns() - captured_ns) / 1e6)
+                self.latencies.append((time.time_ns() - captured_ns) / 1e6)
         self.previous = current
 
     def health(self) -> None:

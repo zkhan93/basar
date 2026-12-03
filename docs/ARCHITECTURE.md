@@ -1,7 +1,10 @@
 # Basar — Architecture
 
 **Status:** proposed 2026-11-29; steps 0–3 of the build order (§6) are built,
-and since 2026-11-30 Basar is a dora-rs dataflow (AD-11). This is the
+since 2026-11-30 Basar is a dora-rs dataflow (AD-11), and since 2026-12-03
+it runs over two machines — the camera on pi-bot, everything else on a
+server (AD-15). What comes next is [PLAN.md](PLAN.md); what happened is
+[BUILD-LOG.md](BUILD-LOG.md). This is the
 baseline the code is held to; argue with it here before arguing with it in
 code.
 
@@ -22,9 +25,14 @@ the two are separate repos and meet only on the wire.
 ```
 dataflows/*.yml — which nodes run, and what feeds what          (dora-rs, AD-11)
 
-CAMERA NODE — owns the device and the platform
-  Pi        basar-camera-libcamera: libcamera-vid I420 → RGB24  (AD-12)
+CAMERA NODE — owns the device and the platform              ── on pi-bot
+  Pi        basar-camera-libcamera: libcamera-vid MJPEG, passed through (AD-12, AD-15)
+            (or I420 → RGB24 when everything runs on one machine)
   test      nodes/scene.py: a synthetic scene with exact truth
+
+        │ frame: JPEG + {encoding, width, height, seq, captured_ns}, over the LAN
+        ▼                                                     ── on the server
+DECODER NODE — basar-decode: JPEG → RGB24, once, for every analyser (AD-15)
 
         │ frame: RGB24 + {encoding, width, height, seq, captured_ns}
         │ every reader declares queue_size: 1 — the newest frame wins (AD-4)
@@ -34,7 +42,8 @@ ANALYSER NODES — own turning pixels into facts, one node each
   basar-faces (Rust + ONNX)      faces followed over time, fingerprinted (AD-13)
   basar-objects (Rust + ONNX)    80 COCO objects followed over time (AD-13)
   basar-attention (Rust)         motion joined with tracks: what moved, unnamed (AD-14)
-  descriptions                    (later; heavy ones on the laptop GPU)
+  hands, gestures                 (next: PLAN.md phases B and C)
+  descriptions                    (later)
   camera.json: what the pixels mean in the world (AD-6)
 
         │ event: one JSON object per message, one envelope (AD-8)
@@ -135,10 +144,10 @@ The camera node's `frame` output: an Arrow `UInt8` array of `width × height
 
 | Key | Meaning |
 | --- | --- |
-| `encoding` | `"rgb8"` — anything else is refused |
+| `encoding` | `"rgb8"` — anything else is refused by an analyser (`"jpeg"` only between machines, read by the decoder) |
 | `width`, `height` | must equal `camera.json`, or the analyser exits 1 |
 | `seq` | frame number; a gap is a frame dropped — by the camera, or by dora for a busy reader |
-| `captured_ns` | **when the sensor captured it**, `CLOCK_MONOTONIC` ns (AD-5) |
+| `captured_ns` | **when the sensor captured it**, wall-clock ns, NTP-synced across hosts (AD-5) |
 
 Frame *rate* is not part of the contract at all: time comes from
 `captured_ns`, never from counting frames or watching them arrive.
@@ -264,6 +273,11 @@ Each step ends with something that runs, the way Raneen's direction work did.
    `basar.service` beside Raneen (`dataflows/pi-bot.yml`). 16 fps, motion on
    every frame, ~70% of one core and 132 MB; Raneen unaffected.
    The web watcher is part of the service: http://192.168.1.104:8095.
+5½. **Eyes on the Pi, brain on the server.** *Done 2026-12-03* (AD-15) —
+   one dataflow over two machines (`dataflows/robot.yml`): the camera on
+   pi-bot sends JPEG; `basar-decode` and every analyser run on the laptop.
+   pi-bot went from 15% to 67% idle. What follows is in [PLAN.md](PLAN.md):
+   hands, then gestures (a wake pose, then a command).
 6. **Measure on hardware.** Stand at marked bearings and distances; error per
    position; check `camera.json` against it.
 
@@ -280,8 +294,9 @@ Each step ends with something that runs, the way Raneen's direction work did.
   When both are mounted, Raneen's `forward_deg` plus a handedness flip maps
   one to the other — that mapping belongs in Raneen's geometry file, not in a
   consumer.
-- **One clock across cores.** `CLOCK_MONOTONIC` lines up Basar and Raneen on
-  the same host. Raneen today times events in seconds of audio since start,
+- **One clock across cores.** Since AD-15, `captured_ns` is the wall clock
+  (NTP on both hosts), which lines up machines as well as processes — to
+  the milliseconds timesyncd keeps; chrony if that stops being enough. Raneen today times events in seconds of audio since start,
   so fusion needs Raneen to carry a capture time too. Across hosts, a shared
   clock (chrony/PTP) is a later problem.
 - **Where shared conventions live** — the event envelope, the robot frame,

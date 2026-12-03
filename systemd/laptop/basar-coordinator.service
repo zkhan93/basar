@@ -1,0 +1,12 @@
+[Unit]
+Description=Basar's dora coordinator, on the server (AD-15)
+
+[Service]
+# Every interface: pi-bot's daemon dials it. State in memory: after a restart
+# the dataflow is started afresh by basar-dataflow, nothing to recover.
+ExecStart=%h/.local/bin/dora coordinator --interface 0.0.0.0 --store memory
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target

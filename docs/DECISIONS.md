@@ -115,6 +115,20 @@ time must be explicit.
 **Rejected.** Frame counting (rates vary, drops happen); stamping in the core
 (too late, by an unknown amount).
 
+**Amended 2026-12-03 (AD-15).** `captured_ns` is now `CLOCK_REALTIME` —
+nanoseconds since the Unix epoch — not `CLOCK_MONOTONIC`. The camera is on
+the Pi and the analysers on a server, and a monotonic stamp means nothing on
+another host: latency in `health` would be the difference between two
+machines' boot times. The wall clock on both hosts is kept by NTP
+(systemd-timesyncd today; chrony if milliseconds start to matter), which is
+also what fusing sight with hearing across hosts needs (ARCHITECTURE §7).
+The cost: the wall clock can be stepped (at boot, before NTP syncs), so a
+consumer must not assume `captured_ns` never goes backwards. Nothing in
+Basar does: trackers, gates and attention time themselves on their own
+host's monotonic clock, and only the latency in `health` is computed from
+`captured_ns` (a step skews one report, no more). Still stamped once, by
+the camera node, and still the only clock events carry.
+
 ### AD-6 — The camera is described as data
 
 A `camera.json` — resolution, intrinsics, distortion, and where it is mounted
@@ -177,6 +191,46 @@ configured). Recording is a consumer that is off by default.
 **Why.** Raneen's AD-23 for the microphone, and a camera is more sensitive
 than a mic. Trust in a robot that watches a room depends on it being obvious
 when it does.
+
+### AD-15 — Eyes on the Pi, brains on a server: one dataflow, two machines
+
+pi-bot runs only the camera node. Every analyser, the bridge and the web
+view run on a server on the LAN — the laptop for now — in the same dora
+dataflow, each node pinned to a machine with `deploy: {machine: …}`. The
+camera sends JPEG across the network; `basar-decode`, on the server, turns
+it back into the contract's RGB24, so analysers do not change.
+
+**Why.** With Raneen, motion, faces, objects and the web view, pi-bot sat at
+a load of ~5.5 on four cores (2026-12-03), and every model planned next —
+hands, gestures, descriptions — is heavier. A Pi 5 would buy months; models
+will keep growing. Raneen already sends its heaviest model (Whisper) to the
+laptop; this is the same split made a rule: **the Pi is the robot's senses,
+the server is its brain.** dora was chosen partly for this (AD-11:
+"heavier models go to the laptop's GPU as dora nodes on another machine"),
+so it is one dataflow, not two joined by a bridge: the YAML still says what
+feeds what, and dora moves frames between daemons over zenoh.
+
+**JPEG, not raw, not H.264.** Raw 640×360 RGB24 at 15 fps is 83 Mbit/s,
+too much for Wi-Fi. rpicam-vid encodes MJPEG itself; the camera node passes
+each JPEG through without touching a pixel, ~30–50 KB a frame. H.264 would
+be smaller still, but its frames depend on each other: dropping one — which
+AD-4 does on purpose — breaks the picture until the next keyframe. A JPEG
+stands alone. The contract's analysers still see only `rgb8` (AD-3): `jpeg`
+is a frame encoding for the hop between machines, decoded once.
+
+**Accepted cost, by the user's choice (2026-12-03): when the server is off,
+the robot is blind** (and deaf, once Raneen follows). Keeping a fallback
+analyser on the Pi was offered and declined: the models that matter cannot
+run there anyway.
+
+**Rejected.**
+- **Two dataflows joined by ZeroMQ** (camera on the Pi publishing frames,
+  analysers subscribing): it puts pixels on the facts wire (AD-2) and
+  rebuilds what dora's daemons already do, with queueing and drops by hand.
+- **A Pi 5** — more of the same ceiling.
+- **Keeping cheap analysers (motion) on the Pi** — it saves a few percent
+  and splits every dataflow decision across two places.
+- **H.264** — see above.
 
 ### AD-14 — Motion belongs to what moved; only unexplained motion is news
 

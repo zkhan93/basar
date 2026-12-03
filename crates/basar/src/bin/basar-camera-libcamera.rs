@@ -1,11 +1,18 @@
 //! `basar-camera-libcamera` — the camera node for a Raspberry Pi camera.
 //!
 //! ```text
-//! outputs: frame   RGB24 + {encoding, width, height, seq, captured_ns}
+//! outputs: frame   RGB24 or JPEG + {encoding, width, height, seq, captured_ns}
 //!          event   ready · health every 2 s · error · bye
 //! args:    --camera <camera.json> [--fps 15] [--command libcamera-vid]
+//!          [--encoding rgb8|jpeg] [--quality 80]
 //!          [--extra "<more capture-tool args>"]    e.g. "--autofocus-mode continuous"
 //! ```
+//!
+//! **`--encoding jpeg`** (AD-15): when the analysers are on another machine,
+//! the tool encodes MJPEG and each JPEG is sent as it came, untouched — the
+//! Pi neither converts nor re-encodes a pixel, and a frame is ~40 KB on the
+//! network instead of 691 KB. `basar-decode`, on the server, turns it into
+//! RGB24 (protocol/README.md §2.3).
 //!
 //! The only Basar node that opens a device (AD-1). It does not talk to
 //! libcamera itself: it runs the Pi's own capture tool (`libcamera-vid`, or
@@ -15,7 +22,7 @@
 //! extra is installed (picamera2 is not on pi-bot, and would cost a Python
 //! node's 100 MB to run always).
 //!
-//! **Time** (AD-5): `captured_ns` is CLOCK_MONOTONIC when the frame's last
+//! **Time** (AD-5): `captured_ns` is CLOCK_REALTIME when the frame's last
 //! byte was read — later than the sensor's exposure by the ISP and pipe
 //! (about a frame). Measured against the sensor's own timestamps
 //! (`--save-pts`) is a step 6 job; until then, events are a frame late at
@@ -35,26 +42,38 @@ use std::time::{Duration, Instant};
 use basar::camera::Camera;
 use basar::event::Event;
 use basar::frame::Frame;
-use basar::health::{monotonic_ns, Stats};
+use basar::health::{clock_ns, Stats};
+use basar::jpeg;
 use basar::node::{self, Events};
 use basar::yuv;
 use dora_node_api::{dora_core::config::DataId, DoraNode, Event as Dora, TryRecvError};
 
 const HEALTH_EVERY: Duration = Duration::from_secs(2);
-const USAGE: &str =
-    "basar-camera-libcamera --camera <camera.json> [--fps 15] [--command libcamera-vid] [--extra <args>]";
+const USAGE: &str = "basar-camera-libcamera --camera <camera.json> [--fps 15] \
+[--command libcamera-vid] [--encoding rgb8|jpeg] [--quality 80] [--extra <args>]";
+
+/// What goes on the `frame` output.
+#[derive(Clone, Copy, PartialEq)]
+enum Encoding {
+    /// The contract's RGB24, converted here from I420: camera and analysers
+    /// on one machine.
+    Rgb8,
+    /// The tool's MJPEG at this quality, passed through: analysers elsewhere.
+    Jpeg(u8),
+}
 
 struct Args {
     camera: String,
     fps: u32,
     command: Option<String>,
+    encoding: Encoding,
     /// Passed to the capture tool as they are: camera-specific settings
     /// (autofocus, exposure) belong to the camera, so to the dataflow that
     /// names the camera, not to this node's code.
     extra: Vec<String>,
 }
 
-/// A raw frame off the pipe: seq, captured_ns, I420 bytes.
+/// A raw frame off the pipe: seq, captured_ns, I420 or JPEG bytes.
 type Raw = (u64, u64, Vec<u8>);
 
 /// One frame, the newest; `None` in `ended` once the pipe has closed.
@@ -134,14 +153,23 @@ fn main() -> ExitCode {
     let slot = Arc::new(Slot::default());
     {
         let slot = Arc::clone(&slot);
-        std::thread::spawn(move || read_frames(stdout, yuv::i420_len(w, h), &slot));
+        let encoding = args.encoding;
+        std::thread::spawn(move || match encoding {
+            Encoding::Rgb8 => read_frames(stdout, yuv::i420_len(w, h), &slot),
+            Encoding::Jpeg(_) => read_jpegs(stdout, &slot),
+        });
     }
     events.publish(&Event::Ready {
         resolution: [camera.width, camera.height],
     });
     eprintln!(
-        "basar-camera-libcamera: {} {w}x{h} at {} fps",
-        camera.id, args.fps
+        "basar-camera-libcamera: {} {w}x{h} at {} fps, {}",
+        camera.id,
+        args.fps,
+        match args.encoding {
+            Encoding::Rgb8 => "rgb8".to_string(),
+            Encoding::Jpeg(q) => format!("jpeg q{q}"),
+        }
     );
 
     let output = DataId::from("frame".to_owned());
@@ -155,15 +183,21 @@ fn main() -> ExitCode {
         }
         match slot.take(Duration::from_millis(200)) {
             Take::Frame((seq, captured_ns, raw)) => {
-                yuv::i420_to_rgb(&raw, w, h, &mut rgb);
-                let frame = Frame {
-                    seq,
-                    captured_ns,
-                    width: camera.width,
-                    height: camera.height,
-                    pixels: &rgb,
+                let sent = if args.encoding == Encoding::Rgb8 {
+                    yuv::i420_to_rgb(&raw, w, h, &mut rgb);
+                    let frame = Frame {
+                        seq,
+                        captured_ns,
+                        width: camera.width,
+                        height: camera.height,
+                        pixels: &rgb,
+                    };
+                    node::send_frame(&mut events.node, &output, &frame)
+                } else {
+                    let meta = (camera.width, camera.height, seq, captured_ns);
+                    node::send_encoded(&mut events.node, &output, basar::frame::JPEG, meta, raw)
                 };
-                if let Err(e) = node::send_frame(&mut events.node, &output, &frame) {
+                if let Err(e) = sent {
                     eprintln!("basar-camera-libcamera: {e}");
                 }
                 stats.frame(seq);
@@ -192,8 +226,18 @@ fn main() -> ExitCode {
     ExitCode::from(code)
 }
 
-/// Starts the capture tool: raw I420 on stdout, no preview, flushed per frame.
+/// Starts the capture tool: raw I420 or MJPEG on stdout, no preview, flushed
+/// per frame.
 fn spawn(args: &Args, w: usize, h: usize) -> Result<Child, String> {
+    let codec: Vec<String> = match args.encoding {
+        Encoding::Rgb8 => vec!["--codec".into(), "yuv420".into()],
+        Encoding::Jpeg(q) => vec![
+            "--codec".into(),
+            "mjpeg".into(),
+            "--quality".into(),
+            q.to_string(),
+        ],
+    };
     let candidates = match &args.command {
         Some(c) => vec![c.clone()],
         None => vec!["rpicam-vid".into(), "libcamera-vid".into()],
@@ -201,7 +245,8 @@ fn spawn(args: &Args, w: usize, h: usize) -> Result<Child, String> {
     let mut last = String::new();
     for cmd in candidates {
         let spawned = Command::new(&cmd)
-            .args(["-t", "0", "-n", "--flush", "--codec", "yuv420", "-o", "-"])
+            .args(["-t", "0", "-n", "--flush", "-o", "-"])
+            .args(&codec)
             .args(["--width", &w.to_string(), "--height", &h.to_string()])
             .args(["--framerate", &args.fps.to_string()])
             .args(&args.extra)
@@ -226,7 +271,24 @@ fn read_frames(stdout: impl Read, len: usize, slot: &Slot) {
         if pipe.read_exact(&mut buf).is_err() {
             break; // the tool exited
         }
-        slot.put((seq, monotonic_ns(), buf));
+        slot.put((seq, clock_ns(), buf));
+    }
+    slot.end();
+}
+
+/// The reader thread for MJPEG: whole JPEGs off the pipe, found by their own
+/// structure (`jpeg::next_jpeg`), stamped as they complete.
+fn read_jpegs(stdout: impl Read, slot: &Slot) {
+    let mut pipe = BufReader::with_capacity(256 * 1024, stdout);
+    for seq in 0u64.. {
+        match jpeg::next_jpeg(&mut pipe) {
+            Ok(Some(buf)) => slot.put((seq, clock_ns(), buf)),
+            Ok(None) => break, // the tool exited
+            Err(e) => {
+                eprintln!("basar-camera-libcamera: the MJPEG stream broke: {e}");
+                break;
+            }
+        }
     }
     slot.end();
 }
@@ -234,12 +296,27 @@ fn read_frames(stdout: impl Read, len: usize, slot: &Slot) {
 fn parse_args() -> Result<Args, String> {
     let mut it = std::env::args().skip(1);
     let (mut camera, mut fps, mut command, mut extra) = (None, 15, None, Vec::new());
+    let (mut jpeg, mut quality) = (false, 80u8);
     while let Some(flag) = it.next() {
         let mut value = || it.next().ok_or_else(|| format!("{flag} needs a value"));
         match flag.as_str() {
             "--camera" => camera = Some(value()?),
             "--fps" => fps = value()?.parse().map_err(|_| "--fps must be a number")?,
             "--command" => command = Some(value()?),
+            "--encoding" => {
+                jpeg = match value()?.as_str() {
+                    "rgb8" => false,
+                    "jpeg" => true,
+                    other => return Err(format!("--encoding is rgb8 or jpeg, not {other}")),
+                }
+            }
+            "--quality" => {
+                quality = value()?
+                    .parse()
+                    .ok()
+                    .filter(|q| (1..=100).contains(q))
+                    .ok_or("--quality is 1 to 100")?
+            }
             "--extra" => extra = value()?.split_whitespace().map(String::from).collect(),
             other => return Err(format!("unknown flag {other}")),
         }
@@ -248,6 +325,11 @@ fn parse_args() -> Result<Args, String> {
         camera: camera.ok_or("--camera is required")?,
         fps,
         command,
+        encoding: if jpeg {
+            Encoding::Jpeg(quality)
+        } else {
+            Encoding::Rgb8
+        },
         extra,
     })
 }

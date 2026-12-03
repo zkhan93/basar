@@ -1,0 +1,141 @@
+# Basar on the robot, over two machines (AD-15): the camera on pi-bot, every
+# analyser on the server (this laptop for now). One dataflow — dora's daemons
+# carry frames between the machines over zenoh.
+#
+#   pi-bot   basar-daemon.service: `dora daemon --machine-id pi-bot`
+#   laptop   basar-coordinator, basar-daemon, basar-dataflow (user services,
+#            systemd/laptop/), the last of which runs:
+#              dora start dataflows/robot.yml --attach
+#   open     http://192.168.1.103:8095        (the laptop now, not the Pi)
+#   events   tcp://192.168.1.103:5560
+#
+# Paths: pi-bot nodes run in its install layout (~/basar, by
+# tools/deploy-pi.sh); laptop nodes run from this repo, so a rebuild here is
+# what runs next — the laptop is the development machine as well as the
+# server. Each node's paths are relative to its `working_dir`, which must be
+# absolute: dora 1.1 fails to "prepare" a remote-deployed node without one,
+# and does not resolve a relative one (tried 2026-12-03). dora rejects
+# YAML anchors' extra keys, so the server's is written on each node;
+# tools/install-server.sh checks every one is this checkout.
+#
+# Event inputs carry facts, which must not be lost: queue_size 1000 (dora's
+# default of 10 dropped `disappeared` events in bursts, leaving stale tracks
+# in the web view). Frame inputs are the opposite: queue_size 1 (AD-4).
+nodes:
+  # ── pi-bot: the senses ───────────────────────────────────────────────
+  - id: camera
+    deploy:
+      machine: pi-bot
+      working_dir: /home/pi/basar/dataflows
+    path: ../bin/basar-camera-libcamera
+    # JPEG, passed through from the capture tool: ~22 KB a frame at q80,
+    # 2.6 Mbit/s at 15 fps, ~25% of one Pi core (measured 2026-12-03).
+    args: >-
+      --camera ../cameras/pi-bot-imx708-wide.json --fps 15
+      --encoding jpeg --quality 80
+      --extra "--autofocus-mode continuous --rotation 180"
+    outputs: [frame, event]
+    restart_policy: on-failure
+    max_restarts: 5
+    restart_delay: 2
+    min_log_level: error   # dora 1.1 warns on every large output (dora-rs/dora#2742)
+
+  # ── the server: the brain ────────────────────────────────────────────
+  # JPEG → the contract's RGB24, once; every analyser reads this, not the
+  # camera (protocol/README.md §2.3).
+  - id: decode
+    deploy: {machine: laptop, working_dir: /home/zeeshan/repos/basar/dataflows}
+    path: ../crates/basar/target/release/basar-decode
+    args: --camera ../cameras/pi-bot-imx708-wide.json
+    inputs:
+      frame: {source: camera/frame, queue_size: 1}   # the newest frame wins (AD-4)
+    outputs: [frame, event]
+    restart_policy: on-failure
+    max_restarts: 5
+    min_log_level: error
+
+  - id: motion
+    deploy: {machine: laptop, working_dir: /home/zeeshan/repos/basar/dataflows}
+    path: ../crates/basar/target/release/basar-motion
+    args: --camera ../cameras/pi-bot-imx708-wide.json
+    inputs:
+      frame: {source: decode/frame, queue_size: 1}
+    outputs: [event]
+    restart_policy: on-failure
+    max_restarts: 5
+
+  # Faces and objects still look only around motion (§3.3), but on the
+  # server they can look more often and at full resolution than on the Pi
+  # (2 and 0.5 looks a second there, faces at half size).
+  - id: faces
+    deploy: {machine: laptop, working_dir: /home/zeeshan/repos/basar/dataflows}
+    path: ../crates/basar/target/release/basar-faces
+    args: >-
+      --max-fps 5
+      --camera ../cameras/pi-bot-imx708-wide.json --models ../models
+      --onnxruntime ../.venv/lib/python3.12/site-packages/onnxruntime/capi
+      --threads 2 --look-on-motion
+    inputs:
+      frame: {source: decode/frame, queue_size: 1}
+      motion: {source: motion/event, queue_size: 1000}
+    outputs: [event]
+    restart_policy: on-failure
+    max_restarts: 5
+
+  - id: objects
+    deploy: {machine: laptop, working_dir: /home/zeeshan/repos/basar/dataflows}
+    path: ../crates/basar/target/release/basar-objects
+    args: >-
+      --max-fps 2
+      --camera ../cameras/pi-bot-imx708-wide.json --models ../models
+      --onnxruntime ../.venv/lib/python3.12/site-packages/onnxruntime/capi
+      --threads 2 --look-on-motion
+    inputs:
+      frame: {source: decode/frame, queue_size: 1}
+      motion: {source: motion/event, queue_size: 1000}
+    outputs: [event]
+    restart_policy: on-failure
+    max_restarts: 5
+
+  # Motion joined with tracks: what moved that nothing known explains (§3.4).
+  - id: attention
+    deploy: {machine: laptop, working_dir: /home/zeeshan/repos/basar/dataflows}
+    path: ../crates/basar/target/release/basar-attention
+    args: --camera ../cameras/pi-bot-imx708-wide.json
+    inputs:
+      motion: {source: motion/event, queue_size: 1000}
+      faces: {source: faces/event, queue_size: 1000}
+      objects: {source: objects/event, queue_size: 1000}
+    outputs: [event]
+    restart_policy: on-failure
+    max_restarts: 5
+
+  - id: bridge
+    deploy: {machine: laptop, working_dir: /home/zeeshan/repos/basar/dataflows}
+    path: ../crates/basar/target/release/basar-zmq-bridge
+    # Every interface: facts only, no pixels (AD-2).
+    args: --endpoint tcp://*:5560
+    inputs:
+      camera: {source: camera/event, queue_size: 1000}
+      decode: {source: decode/event, queue_size: 1000}
+      motion: {source: motion/event, queue_size: 1000}
+      faces: {source: faces/event, queue_size: 1000}
+      objects: {source: objects/event, queue_size: 1000}
+      attention: {source: attention/event, queue_size: 1000}
+
+  # The web view, on every interface with no login, as it was on the Pi by
+  # the user's choice (AD-2 amended, AD-10): http://192.168.1.103:8095.
+  - id: webwatch
+    deploy: {machine: laptop, working_dir: /home/zeeshan/repos/basar/dataflows}
+    path: ../.venv/bin/python
+    args: ../nodes/webwatch.py --host 0.0.0.0 --port 8095 --fps 5
+    restart_policy: on-failure
+    max_restarts: 5
+    inputs:
+      frame: {source: decode/frame, queue_size: 1}
+      camera: {source: camera/event, queue_size: 1000}
+      decode: {source: decode/event, queue_size: 1000}
+      motion: {source: motion/event, queue_size: 1000}
+      faces: {source: faces/event, queue_size: 1000}
+      objects: {source: objects/event, queue_size: 1000}
+      attention: {source: attention/event, queue_size: 1000}

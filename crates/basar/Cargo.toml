@@ -27,6 +27,10 @@ name = "basar-camera-libcamera"
 path = "src/bin/basar-camera-libcamera.rs"
 
 [[bin]]
+name = "basar-decode"
+path = "src/bin/basar-decode.rs"
+
+[[bin]]
 name = "basar-faces"
 path = "src/bin/basar-faces.rs"
 
@@ -51,8 +55,13 @@ zmq = "0.10.0"
 # loaded at startup from the onnxruntime Python package's copy, not linked —
 # the prebuilt static one needs a newer C++ runtime than the Pi has (AD-13).
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-31"] }
-# clock_gettime(CLOCK_MONOTONIC): latency is measured on the camera's clock (AD-5).
+# clock_gettime(CLOCK_REALTIME): `captured_ns` and latency, on the wall clock
+# both hosts keep by NTP (AD-5, amended for AD-15).
 libc = "0.2"
+# JPEG frames between machines (AD-15): decoded once, on the server, by
+# basar-decode. Pure Rust, SIMD on x86 and NEON, no libjpeg to cross-build.
+zune-jpeg = "0.5.15"
+zune-core = "0.5.1"
 
 [profile.release]
 # Thin, not fat, LTO, with the default codegen units: fat LTO over one unit

@@ -1,0 +1,103 @@
+# Basar — Plan
+
+**What is being built next, in what order, and what "done" means for each.**
+Kept current as work moves: a phase's status changes here the day it changes,
+and what happened along the way goes in [BUILD-LOG.md](BUILD-LOG.md).
+Boundaries and their reasons are in [DECISIONS.md](DECISIONS.md); the shape
+of the whole is in [ARCHITECTURE.md](ARCHITECTURE.md) (its §6 is the history
+of steps 0–5, this file is what comes after).
+
+Status words: **next** · **in progress** · **done** (with the date) ·
+**parked** (with why).
+
+---
+
+## Phase A — Eyes on the Pi, brains on the server (AD-15)
+
+**Status: done** (2026-12-03) — running; see the log for the numbers.
+
+pi-bot runs at about full load with Raneen beside motion, faces and
+objects, and every model still to come (hands, gestures, descriptions) is
+heavier than those. A Pi 5 would buy months, not a direction. So the Pi
+keeps only what touches hardware — the camera now, the microphones once
+Raneen follows — and every analyser runs on a server on the LAN: this
+laptop for now. When the server is off, the robot is blind (accepted by the
+user, 2026-12-03).
+
+| # | Step | Done when |
+| --- | --- | --- |
+| ✓ A1 | The camera node sends JPEG (`--encoding jpeg`): rpicam-vid's MJPEG, passed through, not re-encoded | frames of ~30–50 KB instead of 691 KB; the camera's CPU on the Pi measured |
+| ✓ A2 | `basar-decode`: JPEG → the contract's RGB24, on the server, so no analyser changes | the conformance suite passes through a JPEG hop |
+| ✓ A3 | `captured_ns` on the wall clock (`CLOCK_REALTIME`, both hosts NTP-synced), so latency means something across two machines (AD-5 amended) | latency in `health` is plausible (tens of ms), not hours |
+| ✓ A4 | One dataflow over two machines, `dataflows/robot.yml`: `camera` deployed on `pi-bot`, everything else on `laptop` | `dora start` on the laptop runs the camera on the Pi |
+| ✓ A5 | Services: on the Pi a dora daemon (`basar-daemon.service`), on the laptop the coordinator, a daemon and the dataflow (user services) | both boot into it; a Pi reboot or a server restart heals itself |
+| ✓ A6 | Measure: Pi load before/after, LAN bandwidth, capture → event latency | numbers in HARDWARE.md and the log |
+
+**Left open**
+- **The user:** the laptop's address is DHCP (192.168.1.103 today) and
+  pi-bot dials it — give it a reservation on the router. And
+  `loginctl enable-linger` if the server should run without a login.
+- Not yet tested: a Pi reboot, the laptop sleeping and waking, Wi-Fi
+  dropping. The services restart themselves; whether the dataflow comes
+  back cleanly each time is to be seen.
+- `basar.service` (everything on the Pi) stays installed but disabled —
+  `tools/deploy-pi.sh --standalone` — as the fallback while this settles.
+
+## Phase B — Hands
+
+**Status: next**
+
+`basar-hands`: a Rust node on ONNX Runtime, like `basar-faces`. MediaPipe's
+two hand models from the OpenCV model zoo — a palm detector, then a 21-point
+landmark model inside its box. Once a hand is found, each frame's landmarks
+give the next frame's box, so the palm detector runs only when a hand is
+lost. Gated by motion; fast only while a hand is in view.
+
+| # | Step | Done when |
+| --- | --- | --- |
+| B1 | Fetch and check the models (`tools/fetch-models.sh`) | sha256 pinned |
+| B2 | The node: `appeared` / `disappeared` with `label: "hand"`, and a `hand_pose` event per analysed frame (left/right, 21 points, `captured_ns`) | conformance contract cases pass |
+| B3 | The web view draws the 21 points | seen live |
+| B4 | Measure: rate while a hand is up, CPU on the server, range — at what distance a hand is still found in 640×360 | numbers here; decides whether B needs a closer crop or more resolution |
+
+## Phase C — Gestures: a wake pose, then a command
+
+**Status: planned**
+
+`basar-gestures`: Rust, no model — it reads `hand_pose` and matches against
+gestures the user records. Basar says *that* a gesture happened, with its
+bearing and hand; what the robot *does* about it is downstream (AD-2).
+
+- **Matching:** each pose normalised (wrist at the origin, scaled by the
+  palm, rotated to it, left hands mirrored). Held poses: nearest recorded
+  example within a threshold, held ~300 ms. Movements (wave, swipe, circle):
+  dynamic time warping over a short window of pose + wrist path.
+- **Wake, then command** (the user's design, 2026-12-03): idle → only the
+  wake pose counts (held ~1 s) → `gesture_armed` → for ~4 s, commands *from
+  the same hand* count → `gesture` → idle; on timeout `gesture_disarmed`.
+  `gesture_armed` exists so the robot can acknowledge (a light, a sound):
+  without feedback people repeat themselves and misfires grow.
+- **Recording:** `tools/record-gesture.py` listens to `hand_pose`, the user
+  performs the gesture 3–5 times, it writes `gestures/<name>.json`. The
+  wake pose is recorded like any other.
+
+| # | Step | Done when |
+| --- | --- | --- |
+| C1 | Protocol: `gesture`, `gesture_armed`, `gesture_disarmed` in `protocol/README.md` | spec + conformance cases from recorded `hand_pose` files, no camera needed |
+| C2 | Held poses + the wake/command state machine | passes the recorded cases |
+| C3 | The recording tool | a new gesture recorded and recognised live |
+| C4 | Movement gestures (DTW) | wave and swipe recognised live |
+
+## Later (not scheduled)
+
+- Crops of new faces; descriptions on demand (a small VLM, on the server).
+- A "the body is moving" input to quiet motion (ARCHITECTURE §7).
+- Accuracy fixtures for faces and objects; step 6's bearing measurements.
+- Raneen onto dora, its microphones as a Pi node beside the camera — then
+  one watcher for hearing and sight.
+
+## Parked
+
+- **pi-bot to Debian trixie** — the user backs up first, on a second SD
+  card; the mic driver must be rebuilt for the new kernel. Less urgent now
+  that the Pi does less.

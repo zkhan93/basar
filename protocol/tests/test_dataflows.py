@@ -44,11 +44,40 @@ def test_frame_inputs_keep_only_the_newest_frame(path):
         )
 
 
+def reads_frames(node: dict) -> bool:
+    return any(name for name, _, _ in frame_inputs({"nodes": [node]}))
+
+
 @pytest.mark.parametrize("path", DATAFLOWS, ids=lambda p: p.name)
 def test_one_camera_node_per_dataflow(path):
+    """A node with a `frame` output and no frame input is a camera; one that
+    reads frames and sends them on (basar-decode) is not (AD-15)."""
     flow = yaml.safe_load(path.read_text())
-    cameras = [n["id"] for n in flow["nodes"] if "frame" in (n.get("outputs") or [])]
+    cameras = [
+        n["id"]
+        for n in flow["nodes"]
+        if "frame" in (n.get("outputs") or []) and not reads_frames(n)
+    ]
     assert len(cameras) == 1, f"{path.name}: frame producers {cameras} (AD-1: one camera node)"
+
+
+@pytest.mark.parametrize("path", DATAFLOWS, ids=lambda p: p.name)
+def test_only_a_decoder_reads_jpeg(path):
+    """A camera sending `--encoding jpeg` feeds decoders only: analysers read
+    `rgb8` (§2.3), and would exit 1 on the first JPEG."""
+    flow = yaml.safe_load(path.read_text())
+    nodes = {n["id"]: n for n in flow["nodes"]}
+    for camera in nodes.values():
+        if "--encoding jpeg" not in " ".join(str(camera.get("args", "")).split()):
+            continue
+        for node in nodes.values():
+            for name, spec in (node.get("inputs") or {}).items():
+                source = spec if isinstance(spec, str) else spec.get("source", "")
+                if source == f"{camera['id']}/frame":
+                    assert "frame" in (node.get("outputs") or []), (
+                        f"{path.name}: {node['id']}.{name} reads JPEG from {camera['id']}; "
+                        "only a decoder may"
+                    )
 
 
 @pytest.mark.parametrize("path", DATAFLOWS, ids=lambda p: p.name)

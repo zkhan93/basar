@@ -65,10 +65,10 @@ right, no row padding (AD-3).
 
 | Key | Type | Meaning |
 | --- | --- | --- |
-| `encoding` | string | `"rgb8"`. Anything else is an error |
+| `encoding` | string | `"rgb8"`. Anything else is an error for an analyser (but see §2.3) |
 | `width`, `height` | integer | must equal `camera.json`'s `resolution` |
 | `seq` | integer | frame number, +1 per frame the camera delivered. A gap is a frame dropped — by the camera, or by dora because the reader was busy (§2.2) |
-| `captured_ns` | integer | when the sensor captured the frame, `CLOCK_MONOTONIC` nanoseconds on the camera's host (AD-5) |
+| `captured_ns` | integer | when the sensor captured the frame, `CLOCK_REALTIME` nanoseconds since the Unix epoch, stamped by the camera node (AD-5, amended for AD-15: the camera and its readers may be on different hosts, NTP-synced) |
 
 A reader that gets a frame breaking any of these rules — wrong encoding,
 wrong size, a length that is not `width × height × 3`, a missing key —
@@ -93,6 +93,19 @@ the drop as a `seq` gap and counts it (`frames_skipped`, §3.2).
 `queue_policy: backpressure` is forbidden on frame inputs: it would let a
 slow reader block the camera. `protocol/tests/test_dataflows.py` checks every
 dataflow in the repo for both rules.
+
+### 2.3 Between machines: `jpeg` (AD-15)
+
+When the camera and the analysers are on different machines, raw RGB24 is
+too big for the network (83 Mbit/s at 640×360, 15 fps). The camera node may
+then send `encoding: "jpeg"`: the data is one complete JPEG (baseline, SOI
+to EOI) of `width × height`, with the same metadata as above. **Only a
+decoder reads it**: `basar-decode` turns each frame into `rgb8` with the
+same `seq` and `captured_ns`, and analysers read the decoder's output, so
+the rule above — an analyser accepts only `rgb8` — stands. The decoder's
+input is a frame input like any other: `queue_size: 1`. A JPEG that does not
+decode, or decodes to the wrong size, is an `error` and exit 1, like any
+broken frame.
 
 ---
 

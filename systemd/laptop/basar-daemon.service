@@ -1,0 +1,20 @@
+[Unit]
+Description=Basar's dora daemon on the server: runs every analyser (AD-15)
+After=basar-coordinator.service
+Requires=basar-coordinator.service
+
+[Service]
+# Installed by tools/install-server.sh, which fills in @REPO@ and @SERVER@.
+# The coordinator address is the LAN one, not 127.0.0.1: the daemon binds its
+# zenoh listener on the interface it reaches the coordinator by, and pi-bot
+# must be able to dial it. Its working directory is not where nodes run —
+# robot.yml says that — but a plain place for its own files.
+WorkingDirectory=@REPO@/dataflows
+ExecStart=%h/.local/bin/dora daemon --machine-id laptop \
+  --coordinator-addr @SERVER@
+Restart=always
+RestartSec=3
+KillSignal=SIGINT
+
+[Install]
+WantedBy=default.target

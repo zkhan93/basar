@@ -1,0 +1,18 @@
+[Unit]
+Description=Basar's dataflow over pi-bot and the server: dataflows/robot.yml (AD-15)
+After=basar-daemon.service
+Requires=basar-daemon.service
+
+[Service]
+WorkingDirectory=@REPO@
+# Installed by tools/install-server.sh, which fills in @REPO@.
+# Waits for pi-bot's daemon: `dora start` fails while a machine the dataflow
+# names is not connected, and systemd tries again.
+ExecStart=%h/.local/bin/dora start @REPO@/dataflows/robot.yml --name basar --attach
+ExecStop=%h/.local/bin/dora stop --name basar
+Restart=always
+RestartSec=10
+TimeoutStopSec=20
+
+[Install]
+WantedBy=default.target

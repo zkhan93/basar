@@ -2,7 +2,8 @@
 # Build Basar's Rust nodes.
 #
 #   tools/build-nodes.sh            # fmt check, clippy, tests, release build — for this machine
-#   tools/build-nodes.sh --pi       # release build for the Pi (64-bit Raspberry Pi OS), in Docker
+#   tools/build-nodes.sh --pi       # the Pi's camera node, release, in Docker (AD-15: all it runs)
+#   tools/build-nodes.sh --pi --all # every node for the Pi (tools/deploy-pi.sh --standalone)
 #   DOCKER=1 tools/build-nodes.sh   # this machine's build in Docker, as before Rust was installed
 #
 # For this machine it uses the installed Rust (pinned by
@@ -29,7 +30,7 @@ IMAGE="${IMAGE:-raneen-dev}"
 # instead of the machine thrashing.
 JOBS="${CARGO_BUILD_JOBS:-2}"
 LIMITS=(--memory 4g --memory-swap 4g -e CARGO_BUILD_JOBS="$JOBS")
-BINS="basar-attention basar-camera-libcamera basar-motion basar-faces basar-objects basar-zmq-bridge"
+BINS="basar-attention basar-camera-libcamera basar-decode basar-motion basar-faces basar-objects basar-zmq-bridge"
 
 if [ "${1:-}" != "--pi" ] && [ -z "${DOCKER:-}" ] && command -v cargo >/dev/null; then
   cd "$REPO/crates/basar"
@@ -37,13 +38,19 @@ if [ "${1:-}" != "--pi" ] && [ -z "${DOCKER:-}" ] && command -v cargo >/dev/null
                env CARGO_BUILD_JOBS="$JOBS" "$@"; }
   capped cargo fmt --check
   capped cargo clippy --release --all-targets -- -D warnings
-  capped cargo test --release
+  # Tests in the dev profile: `--release` would link every test binary with
+  # LTO too, minutes for no benefit (2026-12-03).
+  capped cargo test
   capped cargo build --release
   echo "built: $REPO/crates/basar/target/release/{${BINS// /,}}"
   exit 0
 fi
 
 if [ "${1:-}" = "--pi" ]; then
+  # Only the camera by default: since AD-15 it is the one node on the Pi, and
+  # building all seven with LTO took 12 minutes.
+  if [ "${2:-}" != "--all" ]; then BINS="basar-camera-libcamera"; fi
+  BIN_FLAGS=""; for b in $BINS; do BIN_FLAGS="$BIN_FLAGS --bin $b"; done
   # Cross-compiled on this machine: the Pi has no Rust toolchain, and a
   # 2 GB Pi 4 building dora's dependencies would take an hour and run out
   # of memory. Both sides are Debian bookworm (glibc 2.36), so this runs.
@@ -56,7 +63,7 @@ if [ "${1:-}" = "--pi" ]; then
     -e CARGO_TARGET_DIR=/target \
     -w /src/crates/basar \
     basar-cross sh -c "
-      cargo build --release --target $T &&
+      cargo build --release --target $T $BIN_FLAGS &&
       mkdir -p target/pi && for b in $BINS; do cp /target/$T/release/\$b target/pi/; done &&
       chown -R $(id -u):$(id -g) target"
   echo "built for the Pi: $REPO/crates/basar/target/pi/{${BINS// /,}}"

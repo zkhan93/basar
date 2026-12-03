@@ -75,6 +75,11 @@ def main() -> int:
         help="frames at either end of the run an analyser may never see: dora starts it "
         "after the camera, and stops it before a frame still queued for it is delivered",
     )
+    p.add_argument(
+        "--decoder",
+        help="send JPEG frames through this decoder node (basar-decode) to the analyser, "
+        "as between machines (§2.3, AD-15)",
+    )
     p.add_argument("--keep", action="store_true", help="keep the case's folder and say where")
     p.add_argument("--verbose", "-v", action="store_true")
     args = p.parse_args()
@@ -100,8 +105,11 @@ def main() -> int:
         scene_args += ["--skip-frames", str(args.skip_frames)]
     if args.corrupt:
         scene_args += ["--corrupt", args.corrupt]
+    if args.decoder:
+        scene_args += ["--encoding", "jpeg"]
     period_ms = max(1, round(1000 / (scene.fps * args.speed)))
 
+    source = "decode" if args.decoder else "camera"
     dataflow = {
         "nodes": [
             {
@@ -115,7 +123,7 @@ def main() -> int:
                 "id": NODE,
                 "path": analyser[0],
                 "args": shlex.join([*analyser[1:], "--camera", camera]),
-                "inputs": {"frame": {"source": "camera/frame", "queue_size": 1}},
+                "inputs": {"frame": {"source": f"{source}/frame", "queue_size": 1}},
                 "outputs": ["event"],
             },
             {
@@ -126,11 +134,24 @@ def main() -> int:
             },
         ]
     }
+    if args.decoder:
+        dataflow["nodes"].insert(
+            1,
+            {
+                "id": "decode",
+                "path": str(Path(args.decoder).absolute()),
+                "args": shlex.join(["--camera", camera]),
+                "inputs": {"frame": {"source": "camera/frame", "queue_size": 1}},
+                "outputs": ["frame", "event"],
+            },
+        )
     # JSON is YAML, and needs no YAML library.
     (tmp / "dataflow.yml").write_text(json.dumps(dataflow, indent=2))
 
     print(f"── {scene.description or Path(args.scene).name}")
     print(f"  analyser   : {shlex.join(analyser)}")
+    if args.decoder:
+        print(f"  via        : {args.decoder} (JPEG frames)")
     seconds = scene.frames / scene.fps / args.speed
     try:
         run = subprocess.run(

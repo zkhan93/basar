@@ -50,15 +50,24 @@ cd crates/basar && CARGO_BUILD_JOBS=2 cargo check   # just verify it compiles
 uvx ruff check protocol tools nodes && uvx ruff format --check protocol tools nodes
 dora run dataflows/play.yml  +  http://127.0.0.1:8095 (web watcher)   # run it and watch it
 .venv/bin/python tools/basar-watch.py                                 # the same events, as text
-tools/build-nodes.sh --pi && tools/deploy-pi.sh                       # cross-build, deploy to pi-bot (basar.service)
+tools/build-nodes.sh && tools/install-server.sh                       # the laptop as the server: coordinator, daemon, dataflow (user services)
+tools/build-nodes.sh --pi && tools/deploy-pi.sh                       # pi-bot: the camera node + its dora daemon (basar-daemon.service)
 ```
 
-**Basar is deployed on pi-bot, not the laptop.** The laptop is for
-development and for models too heavy for the Pi (as Whisper is for Raneen).
-On the Pi: `~/basar`, `basar.service` running `dataflows/pi-bot.yml`; its
-web view at http://192.168.1.104:8095 (part of the service, by the user's
-choice); its events on `tcp://192.168.1.104:5560` (`pi-bot` is an ssh alias, not a name
-ZeroMQ can resolve).
+**Eyes on pi-bot, brain on the laptop** (AD-15, since 2026-12-03). One
+dataflow, `dataflows/robot.yml`, over two machines: pi-bot runs only the
+camera node (`~/basar`, `basar-daemon.service`, sending JPEG); the laptop
+runs the coordinator, a daemon and the dataflow as user services
+(`systemd/laptop/`, installed by `tools/install-server.sh`) and every other
+node, from this repo — so a rebuild here is what runs next. Web view at
+http://192.168.1.103:8095, events on `tcp://192.168.1.103:5560` (the
+laptop; `pi-bot` is an ssh alias, not a name ZeroMQ can resolve). When the
+laptop is off the robot is blind, by the user's choice. The old
+everything-on-the-Pi layout (`pi-bot.yml`, `basar.service`) is
+`tools/deploy-pi.sh --standalone`. What is being built next is
+[docs/PLAN.md](docs/PLAN.md); keep it and
+[docs/BUILD-LOG.md](docs/BUILD-LOG.md) current as work lands (the user asked
+for both).
 
 The library's modules map one-to-one onto the architecture (see the table at
 the top of `crates/basar/src/lib.rs`), and only `node.rs` knows dora's types.

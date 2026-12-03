@@ -1,0 +1,25 @@
+[Unit]
+Description=Basar's senses on pi-bot - a dora daemon that runs the camera node for the server's dataflow (AD-15)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=pi
+Group=pi
+# The camera (/dev/media*, /dev/video*) is group video.
+SupplementaryGroups=video
+WorkingDirectory=/home/pi/basar
+# BASAR_SERVER: the laptop's address (the coordinator, and the zenoh peer the
+# two daemons meet at). Set in /home/pi/basar/server.env by tools/deploy-pi.sh.
+EnvironmentFile=/home/pi/basar/server.env
+ExecStart=/home/pi/basar/bin/dora daemon --machine-id pi-bot \
+  --coordinator-addr ${BASAR_SERVER}
+# The server may be off (the robot is then blind, by design): keep trying.
+Restart=always
+RestartSec=5
+KillSignal=SIGINT
+TimeoutStopSec=15
+SyslogIdentifier=basar-daemon
+
+[Install]
+WantedBy=multi-user.target

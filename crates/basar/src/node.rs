@@ -34,26 +34,39 @@ pub fn pixels(data: &DoraArray) -> Result<&[u8], String> {
     <&[u8]>::try_from(data).map_err(|e| format!("frame data is not a UInt8 array: {e}"))
 }
 
-/// Sends a frame on a camera node's `frame` output, with the metadata the
-/// contract requires (protocol/README.md §2).
+/// Sends an RGB24 frame on a `frame` output, with the metadata the contract
+/// requires (protocol/README.md §2).
 pub fn send_frame(
     node: &mut DoraNode,
     output: &DataId,
     frame: &crate::frame::Frame,
 ) -> Result<(), String> {
+    let meta = (frame.width, frame.height, frame.seq, frame.captured_ns);
+    send_encoded(
+        node,
+        output,
+        crate::frame::ENCODING,
+        meta,
+        frame.pixels.to_vec(),
+    )
+}
+
+/// Sends frame bytes in any encoding (`rgb8`, or `jpeg` between machines,
+/// §2.3) with the contract's metadata: `(width, height, seq, captured_ns)`.
+pub fn send_encoded(
+    node: &mut DoraNode,
+    output: &DataId,
+    encoding: &str,
+    (width, height, seq, captured_ns): (u16, u16, u64, u64),
+    bytes: Vec<u8>,
+) -> Result<(), String> {
     let mut params = MetadataParameters::default();
-    params.insert(
-        "encoding".into(),
-        Parameter::String(crate::frame::ENCODING.into()),
-    );
-    params.insert("width".into(), Parameter::Integer(frame.width as i64));
-    params.insert("height".into(), Parameter::Integer(frame.height as i64));
-    params.insert("seq".into(), Parameter::Integer(frame.seq as i64));
-    params.insert(
-        "captured_ns".into(),
-        Parameter::Integer(frame.captured_ns as i64),
-    );
-    node.send_output(output.clone(), params, frame.pixels.to_vec())
+    params.insert("encoding".into(), Parameter::String(encoding.into()));
+    params.insert("width".into(), Parameter::Integer(width as i64));
+    params.insert("height".into(), Parameter::Integer(height as i64));
+    params.insert("seq".into(), Parameter::Integer(seq as i64));
+    params.insert("captured_ns".into(), Parameter::Integer(captured_ns as i64));
+    node.send_output(output.clone(), params, bytes)
         .map_err(|e| format!("could not send a frame: {e}"))
 }
 

@@ -12,6 +12,7 @@
 //! | [`attention`] | motion joined with tracks: the moving regions nothing known explains |
 //! | [`camera`] | the camera, as data: `camera.json`, and pixel → bearing (AD-6, AD-9) |
 //! | [`frame`] | what a frame must be, checked against the camera (AD-3) |
+//! | [`jpeg`] | JPEG frames between machines: split from the camera's stream, decoded on the server (AD-15) |
 //! | [`motion`] | the motion analyser: frame differencing → `motion` with a bearing |
 //! | [`event`] | the events and their envelope, as JSON (AD-8) |
 //! | [`health`] | the counters behind the `health` event |
@@ -32,6 +33,7 @@ pub mod frame;
 pub mod gate;
 pub mod health;
 pub mod imgops;
+pub mod jpeg;
 pub mod models;
 pub mod motion;
 pub mod node;

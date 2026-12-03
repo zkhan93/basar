@@ -4,8 +4,9 @@ A guided tour, with pictures. [ARCHITECTURE.md](ARCHITECTURE.md) is the
 reference and [DECISIONS.md](DECISIONS.md) the reasons; this is the one to
 read first.
 
-**Status (2026-11-30):** Basar is a [dora-rs](https://github.com/dora-rs/dora)
-dataflow (AD-11), running on pi-bot as `basar.service`. The camera node
+**Status (2026-12-03):** Basar is a [dora-rs](https://github.com/dora-rs/dora)
+dataflow (AD-11) over two machines: the camera on pi-bot, everything else
+on the laptop (AD-15, §12). The camera node
 reads the Pi's camera (AD-12) — or, in tests, films a synthetic scene;
 the motion analyser sees what changed and says in which direction (§8); a
 bridge puts its events on ZeroMQ for anyone to hear. Parts not built yet are
@@ -215,8 +216,9 @@ test_dataflows.py` checks that every dataflow in the repo keeps this rule.
 
 ## 6. Time
 
-Every frame carries **when the sensor captured it** (`captured_ns`, a
-monotonic clock), stamped by the camera node (AD-5). Every fact about a
+Every frame carries **when the sensor captured it** (`captured_ns`, the wall
+clock, which NTP keeps the same on the Pi and the server), stamped by the
+camera node (AD-5). Every fact about a
 frame carries that same time — not when the analyser got around to it, and
 not dora's own message timestamp.
 
@@ -409,36 +411,49 @@ harness is never only tested against itself.
 
 ---
 
-## 12. On pi-bot
+## 12. On the robot: eyes on pi-bot, brain on the server
 
-The laptop is for development; Basar runs on the Pi, beside Raneen.
+Since 2026-12-03 (AD-15) one dataflow runs over two machines. pi-bot, beside
+Raneen, runs only the camera; the laptop runs everything that thinks. When
+the laptop is off, the robot is blind — by choice: the models that matter
+cannot run on a Pi.
 
 ```mermaid
 flowchart LR
-    subgraph laptop["laptop — development"]
-        BUILD["tools/build-nodes.sh --pi<br/><i>cross-compiles the Rust nodes</i>"] --> DEPLOY["tools/deploy-pi.sh"]
-        WATCH["basar-watch<br/>browser"]
-    end
-    subgraph pi["pi-bot"]
-        SVC["basar.service<br/>dora run pi-bot.yml"]
-        CAMN["basar-camera-libcamera<br/><i>libcamera-vid → RGB</i>"] -- "frame" --> MOTN["basar-motion"]
-        MOTN -- "event" --> BRN["bridge :5560"]
+    subgraph pi["pi-bot — the senses"]
+        PD["basar-daemon.service<br/>dora daemon --machine-id pi-bot"]
+        CAMN["basar-camera-libcamera<br/><i>libcamera-vid MJPEG, passed through</i>"]
         RAN["raneen-core :5555"]
     end
-    DEPLOY -- "scp + systemctl" --> SVC
-    BRN -- "ZeroMQ" --> WATCH
+    subgraph laptop["laptop — the brain (user services)"]
+        CO["basar-coordinator"]
+        LD["basar-daemon<br/>--machine-id laptop"]
+        DF["basar-dataflow<br/>dora start robot.yml"]
+        DEC["basar-decode<br/><i>JPEG → RGB24</i>"]
+        AN["motion · faces · objects · attention"]
+        OUT["bridge :5560 · web view :8095"]
+    end
+    PD -. "registers" .-> CO
+    CAMN -- "frame (JPEG, ~22 KB) over Wi-Fi" --> DEC
+    DEC -- "frame (RGB24)" --> AN --> OUT
 ```
 
 ```bash
-tools/build-nodes.sh --pi && tools/deploy-pi.sh                      # install or update
-ssh pi-bot journalctl -u basar -f                                    # its log
-.venv/bin/python tools/basar-watch.py --endpoint tcp://192.168.1.104:5560   # its events
+tools/build-nodes.sh && tools/install-server.sh          # the laptop: build, install the services
+tools/build-nodes.sh --pi && tools/deploy-pi.sh          # pi-bot: the camera and its daemon
+journalctl --user -u basar-dataflow -f                   # the dataflow's log, on the laptop
+ssh pi-bot journalctl -u basar-daemon -f                 # the Pi's side
+.venv/bin/python tools/basar-watch.py                    # its events (tcp://127.0.0.1:5560)
 ```
 
-**To see what it sees, open http://192.168.1.104:8095** — the web watcher
-is part of the service, so it is there from boot. It listens on the home
-network with no login (AD-2, amended); remove the `webwatch` node from
-`dataflows/pi-bot.yml` to run without it.
+**To see what it sees, open http://192.168.1.103:8095** (the laptop). It
+listens on the home network with no login (AD-2, amended). The laptop's
+services run while you are logged in; `loginctl enable-linger` makes them
+run from boot.
+
+`tools/deploy-pi.sh --standalone` (after `tools/build-nodes.sh --pi --all`)
+puts everything back on the Pi as `basar.service` with `pi-bot.yml` — the
+old layout, kept as a fallback.
 
 ---
 
@@ -528,4 +543,6 @@ subscriber has finished connecting, so a watcher started late misses
 | read what a running dataflow says | `tools/basar-watch.py` |
 | know what hardware it runs on | `docs/HARDWARE.md`, `cameras/*.json` |
 | change how the Pi's camera is read | `crates/basar/src/bin/basar-camera-libcamera.rs`, `yuv.rs` (AD-12) |
-| deploy to pi-bot | `tools/build-nodes.sh --pi`, `tools/deploy-pi.sh`, `dataflows/pi-bot*.yml`, `systemd/basar.service` |
+| run it on the robot (AD-15) | `dataflows/robot.yml`; laptop: `tools/install-server.sh`, `systemd/laptop/`; pi-bot: `tools/build-nodes.sh --pi`, `tools/deploy-pi.sh`, `systemd/basar-daemon.service` |
+| frames between machines | `basar-camera-libcamera --encoding jpeg`, `bin/basar-decode.rs`, `jpeg.rs` (protocol §2.3) |
+| everything on the Pi again | `tools/deploy-pi.sh --standalone`, `dataflows/pi-bot.yml`, `systemd/basar.service` |

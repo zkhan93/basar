@@ -9,8 +9,11 @@
 
 use crate::camera::Camera;
 
-/// The only encoding in protocol version 2.
+/// The only encoding an analyser accepts (AD-3).
 pub const ENCODING: &str = "rgb8";
+/// The encoding for the hop between machines, read only by a decoder
+/// (protocol/README.md §2.3, AD-15).
+pub const JPEG: &str = "jpeg";
 
 /// What the metadata says about a frame, before it is trusted.
 #[derive(Debug, Clone, PartialEq)]
@@ -20,7 +23,7 @@ pub struct Header {
     pub height: i64,
     /// The camera's frame number; a gap is frames dropped on the way.
     pub seq: i64,
-    /// When the sensor captured it, `CLOCK_MONOTONIC` ns on the camera's host.
+    /// When the sensor captured it, `CLOCK_REALTIME` ns, stamped by the camera node.
     /// The only clock (AD-5): every fact about this frame carries it.
     pub captured_ns: i64,
 }
@@ -76,6 +79,33 @@ impl Header {
     }
 }
 
+impl Header {
+    /// For a decoder: checks a `jpeg` frame's metadata against the camera
+    /// (the bytes are checked by decoding them), giving its seq and
+    /// captured_ns.
+    pub fn check_jpeg(&self, camera: &Camera) -> Result<(u64, u64), String> {
+        if self.encoding != JPEG {
+            return Err(format!(
+                "frame encoding is {:?}, a decoder reads {JPEG:?}",
+                self.encoding
+            ));
+        }
+        if (self.width, self.height) != (camera.width as i64, camera.height as i64) {
+            return Err(format!(
+                "frame is {}x{}, camera {} is {}x{}",
+                self.width, self.height, camera.id, camera.width, camera.height
+            ));
+        }
+        if self.seq < 0 || self.captured_ns < 0 {
+            return Err(format!(
+                "frame seq {} / captured_ns {} must not be negative",
+                self.seq, self.captured_ns
+            ));
+        }
+        Ok((self.seq as u64, self.captured_ns as u64))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -103,6 +133,21 @@ mod tests {
         let pixels = vec![0u8; 4 * 2 * 3];
         let f = header().check(&pixels, &camera()).unwrap();
         assert_eq!((f.seq, f.captured_ns, f.width, f.height), (7, 1_000, 4, 2));
+    }
+
+    #[test]
+    fn a_decoder_takes_jpeg_and_nothing_else() {
+        let jpeg = Header {
+            encoding: "jpeg".into(),
+            ..header()
+        };
+        assert_eq!(jpeg.check_jpeg(&camera()), Ok((7, 1_000)));
+        assert!(header().check_jpeg(&camera()).unwrap_err().contains("rgb8"));
+        let pixels = vec![0u8; 24];
+        assert!(
+            jpeg.check(&pixels, &camera()).is_err(),
+            "an analyser refuses jpeg"
+        );
     }
 
     #[test]

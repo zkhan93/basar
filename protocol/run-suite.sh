@@ -6,6 +6,7 @@
 #   ./protocol/run-suite.sh --only contract [...]    # lifecycle, accounting, broken frames
 #   ./protocol/run-suite.sh --only motion   [...]    # bearings, against the truth
 #   ./protocol/run-suite.sh --only dataflow          # dora keeps the newest frame (AD-4)
+#   ./protocol/run-suite.sh --only jpeg              # through basar-decode, as between machines
 #
 #   ./protocol/run-suite.sh crates/basar/target/release/basar-motion
 #
@@ -63,6 +64,19 @@ run motion "double-speed"     "$ANALYSER" --scene "$SCENES/crossing.json"    --c
 run dataflow "newest-wins"    "$HERE/doubles/motion.py --slow 0.3" \
                               --scene "$SCENES/crossing.json" --camera "$CAM" --expect-motion \
                               --azimuth-tolerance 10 --end-slack 6
+
+# ── jpeg: frames as JPEG through basar-decode, as between machines (AD-15) ──
+# The analyser must not notice: same truth, same accounting, bearings within
+# the usual tolerance after JPEG's loss. Skipped if the decoder is not built.
+DECODER="${DECODER:-$HERE/../crates/basar/target/release/basar-decode}"
+if [ -x "$DECODER" ]; then
+  run jpeg "jpeg-still-drops" "$ANALYSER" --scene "$SCENES/still.json"    --camera "$CAM" --expect-no-motion \
+                              --skip-frames 4 --decoder "$DECODER"
+  run jpeg "jpeg-crossing"    "$ANALYSER" --scene "$SCENES/crossing.json" --camera "$CAM" --expect-motion \
+                              --decoder "$DECODER"
+elif [ -z "$ONLY" ] || [ "$ONLY" = jpeg ]; then
+  echo; echo "[jpeg] skipped: no decoder at $DECODER (tools/build-nodes.sh)"
+fi
 
 echo
 echo "══ $passed passed, $failed failed${names:+: ${names[*]}}"

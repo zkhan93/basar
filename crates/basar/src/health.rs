@@ -35,10 +35,11 @@ impl Stats {
     }
 
     /// An event about the frame captured at `captured_ns` was just published.
-    /// Measured on the camera's clock (AD-5): camera and analyser share a
-    /// host, so "now" on CLOCK_MONOTONIC is comparable with the stamp.
+    /// Both stamps are on the wall clock (AD-5): the camera may be on
+    /// another host, and the wall clock is the one NTP keeps the same on
+    /// both. A clock step can skew one reading; it never goes negative.
     pub fn latency(&mut self, captured_ns: u64) {
-        let ms = monotonic_ns().saturating_sub(captured_ns) as f64 / 1e6;
+        let ms = clock_ns().saturating_sub(captured_ns) as f64 / 1e6;
         self.latencies.push(ms);
     }
 
@@ -57,16 +58,18 @@ impl Stats {
     }
 }
 
-/// `CLOCK_MONOTONIC` in ns — the clock the camera stamps `captured_ns` with.
-/// `std::time::Instant` reads the same clock on Linux but will not say its
-/// value, so ask the kernel directly.
-pub fn monotonic_ns() -> u64 {
+/// `CLOCK_REALTIME` in ns since the Unix epoch — the clock the camera stamps
+/// `captured_ns` with (AD-5, amended for AD-15). Not `CLOCK_MONOTONIC`: that
+/// counts from each host's boot, so a stamp from the Pi means nothing on the
+/// server. Asked of the kernel directly, like before, so both ends read the
+/// same clock the same way.
+pub fn clock_ns() -> u64 {
     let mut t = libc::timespec {
         tv_sec: 0,
         tv_nsec: 0,
     };
-    // SAFETY: `t` is a valid, writable timespec; CLOCK_MONOTONIC always exists.
-    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut t) };
+    // SAFETY: `t` is a valid, writable timespec; CLOCK_REALTIME always exists.
+    unsafe { libc::clock_gettime(libc::CLOCK_REALTIME, &mut t) };
     t.tv_sec as u64 * 1_000_000_000 + t.tv_nsec as u64
 }
 
@@ -96,7 +99,7 @@ mod tests {
     #[test]
     fn latency_is_per_period() {
         let mut s = Stats::default();
-        s.latency(monotonic_ns() - 5_000_000); // captured 5 ms ago
+        s.latency(clock_ns() - 5_000_000); // captured 5 ms ago
         let (p50, max) = s.report().latency_ms.expect("one latency");
         assert!((5.0..50.0).contains(&p50) && p50 == max, "{p50} {max}");
         assert_eq!(s.report().latency_ms, None, "drained by the report");
