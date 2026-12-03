@@ -62,10 +62,13 @@ lost. Gated by motion; fast only while a hand is in view.
 | B4 | Measure: rate while a hand is up, CPU on the server, range — at what distance a hand is still found in 640×360 | numbers here; decides whether B needs a closer crop or more resolution |
 
 **Measured so far:** ~0.8 of a laptop core with two hands followed; 27–33 ms
-capture → `hand_pose`; 12 looks a second while tracking after raising the
-cap (was ~10 at a cap of 15). **Still to do:** range (the user stepping back
-from the camera), and track churn with the tracking hint, which needs a
-hand waved about in view.
+capture → `hand_pose`; 15 looks a second while tracking (the camera's
+rate). With the tracking hint, a waved hand stayed one track (69 poses, all
+labelled "right") where before it churned through five or six.
+**Still to do:** range — at desk distance (~0.6 m) a hand is 30–70 px wide
+and found; 2–4 m is unmeasured (the first try stayed at the desk). Also
+open: a quickly waved hand was followed for only ~5 s of a 30 s test, so
+whether a blurred hand is lost and not re-found needs a second look.
 
 ## Phase C — Gestures: a wake pose, then a command
 

@@ -41,6 +41,14 @@ is a new entry.
   score said "right" in 58 of 80 poses, median 0.91. It flickers, so
   consumers should take the majority over a track.
 
+**Tested live with the user** (after the hint and the side fix)
+- Waving one hand: one track for 69 poses, side "right" in all 69, 15
+  looks a second. Before the hint the same gave ids 56 → 61.
+- But poses covered only ~5 s of the 30 s test: either the waving was
+  brief, or a blurred hand is lost and not re-found. Unresolved.
+- Range: not measured — the user stayed seated (~0.6 m by face size). At
+  that distance a hand is 30–70 px wide and is found.
+
 **Went wrong, and the fix**
 - `--max-fps 15` with a 15 fps camera looked at only ~10 frames a second:
   a frame arriving a few ms under 66 ms after the last look was skipped.
