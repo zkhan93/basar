@@ -151,7 +151,10 @@ nodes:
   - id: webwatch
     deploy: {machine: laptop, working_dir: /home/zeeshan/repos/basar/dataflows}
     path: ../.venv/bin/python
-    args: ../nodes/webwatch.py --host 0.0.0.0 --port 8095 --fps 5
+    # 15 fps, the camera's rate: at 5 (the Pi's setting, to save its CPU) a
+    # fast hand looked like skipped frames, and the user could not tell the
+    # view's rate from the hands node's (2026-12-03). The laptop can afford it.
+    args: ../nodes/webwatch.py --host 0.0.0.0 --port 8095 --fps 15
     restart_policy: on-failure
     max_restarts: 5
     inputs:

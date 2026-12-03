@@ -74,8 +74,9 @@ asked, so the face estimate, not the steps, is the one to trust. **At
 across a room.
 
 **Open, carried into phase C:**
-- A false hand on a face was seen once (3 m frame): the wake pose must be
-  held, and a single-frame hand never counts.
+- A hand at the face (3 m frame) was real — the user's other hand had gone
+  to their face. Detection looks accurate; still, a pose must be held to
+  count, since hands pass through poses on their way elsewhere.
 - A quickly waved hand was followed for only ~5 s of a 30 s test; whether
   a blurred hand is lost and not re-found is unresolved.
 - **Beyond ~1.5 m**: a hand is too few pixels at 640×360. The fix is

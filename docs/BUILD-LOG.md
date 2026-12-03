@@ -54,6 +54,8 @@ is a new entry.
   73 / 65 / 69 / 18% of frames at the 1 / 2 / 3 / 4 m asked; hand 81 /
   50 / 26 / 20 px. Both hands found at the doorway. A false hand on the
   user's face showed once — phase C must not trust a single frame.
+- **Correction** (the user): the "false hand" on their face was real —
+  their other hand had gone to their face. Not a false positive.
 - **Correction** (the user, right after): they did not move between the
   first two steps, nor reach the distances asked. The face-size estimate
   (0.7 / 0.8 / 1.1–1.3 / 1.7 m) is the real distance, so fx = 259 looks
