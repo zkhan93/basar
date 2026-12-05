@@ -68,6 +68,18 @@ people: the people it has registered, by a node of its own
 told to (`--people registered`). Behaviour — what to *do* about a person or
 a gesture — stays the consumer's; the faces node still only fingerprints.
 
+**Amended 2026-12-05 again: the web view manages, too.** The web watcher
+became the web app (`web/`, served by the same node): besides watching, it
+registers, lists and removes gestures and people, as `tools/gestures.py` and
+`tools/people.py` do. Still no login on the home network, so anyone there
+can now change what is registered, not only look — judged acceptable for the
+same reason as the view, and the same remedy applies if the robot leaves
+home. Two guards cost nothing: the API takes changes only as JSON (a page
+elsewhere cannot post a form to it without a CORS preflight, which it never
+answers), and names are checked before any file is touched. Still true:
+pixels only to that page; fingerprints never leave `people/` (the page sees
+names and counts); the CLI does everything the page does.
+
 ### AD-3 — One pixel format, fixed by the contract: RGB24
 
 Frames are packed RGB24, top row first, at a resolution declared at startup

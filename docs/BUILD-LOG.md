@@ -8,6 +8,40 @@ is a new entry.
 
 ---
 
+## 2026-12-05 — The web app: watch, and manage gestures and people
+
+**Built**
+- `web/`: a Vue 3 + Vite single-page app — Live (today's view), Gestures,
+  People, Health — built to static files in `web/dist/` by
+  `tools/build-web.sh` (run by `tools/build-nodes.sh`; not in git). ~40 KB
+  gzipped; pages other than Live load on first use. Nuxt not used: no server
+  rendering for one user on a LAN, and Node.js stays out of the running robot.
+- `nodes/webapi.py`: a JSON API in the web node — list, remove, record
+  gestures (pose, wake, ignore, swipe shown or named), enrol, list, remove
+  people — and two live feeds (nearest gesture per hand, who is in view).
+  Recordings run in a thread, their steps sent to every open page on
+  `/events`. Changes only as JSON (no form posts from other pages).
+- `tools/registry.py`: the recording and enrolment code moved out of
+  `tools/gestures.py` and `tools/people.py`, as generators of progress steps
+  — the tools print them as before, the node sends them to the page. One
+  copy. The node feeds it from its own dataflow inputs, not ZeroMQ.
+- Enrolment now takes a lock too (`people/.enrolling`), like gesture
+  recording: a terminal and a browser cannot enrol at once.
+- `tools/up.sh --check` says if the web app is missing or older than its
+  source, and checks the API answers. `nodes/webwatch.html` is gone.
+
+**Checked live**
+- Lists on the page match `gestures.py list` and `people.py list`; a
+  throwaway swipe (`zz_test`) registered from the page appeared in the CLI
+  list and was removed from the page. A web recording held
+  `gestures/.recording` and the CLI's `record` refused; cancelling wrote
+  nothing. Who is in view: face 3, 0.73 like zeeshan. Health shows each
+  node at 15 fps. Fits a phone's width.
+- Not yet tried: recording a pose and enrolling from the page — they need
+  the user's hand and face.
+
+---
+
 ## 2026-12-04/05 — Phase C: gestures, swipes, and whose hand it is
 
 **Built**

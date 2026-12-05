@@ -13,3 +13,6 @@ held hand pose. Not in git: they are your hands.
 
 `basar-gestures` reads this folder again whenever it changes. How poses are
 matched, and the wake → command rules: `crates/basar/src/gesture.rs`.
+
+Or from the web app, http://192.168.1.103:8095 (its Gestures page): the same
+files and the same recording code (`tools/registry.py`).

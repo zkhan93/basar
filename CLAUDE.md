@@ -48,7 +48,10 @@ cd crates/basar && CARGO_BUILD_JOBS=2 cargo check   # just verify it compiles
 ./protocol/run-suite.sh crates/basar/target/release/basar-motion   # every case, the Rust analyser
 .venv/bin/python -m pytest -q protocol/tests                     # bearings, scenes, dataflow rules
 uvx ruff check protocol tools nodes && uvx ruff format --check protocol tools nodes
-dora run dataflows/play.yml  +  http://127.0.0.1:8095 (web watcher)   # run it and watch it
+dora run dataflows/play.yml  +  http://127.0.0.1:8095 (web app)       # run it and watch it
+tools/build-web.sh                        # the web app (web/, Vue + Vite) → web/dist/, served by nodes/webwatch.py
+cd web && npm run dev                     # work on the page: hot reload, against the running node on :8095
+.venv/bin/python tools/gestures.py list   # gestures and people: from the CLI or the web app's pages, same files
 .venv/bin/python tools/basar-watch.py                                 # the same events, as text
 tools/build-nodes.sh && tools/install-server.sh                       # the laptop as the server: coordinator, daemon, dataflow (user services)
 tools/build-nodes.sh --pi && tools/deploy-pi.sh                       # pi-bot: the camera node + its dora daemon (basar-daemon.service)
@@ -88,7 +91,10 @@ the dataflow YAML, not calls in code.
   `dora-rs` in `tools/setup.sh`, and `dora-node-api` in `crates/basar`.
 - Where things go: a node that runs in a dataflow → `crates/basar/src/bin/`
   (Rust) or `nodes/` (Python); a dataflow → `dataflows/`; has a pass/fail →
-  `protocol/`; a person reads its output → `tools/`.
+  `protocol/`; a person reads its output → `tools/`; the web app's page →
+  `web/` (built, not committed: `web/dist/`). Recording gestures and
+  enrolling people is `tools/registry.py`, used by both the CLI tools and
+  the web node (`nodes/webapi.py`) — never a second copy.
 
 ## Build & Test Rules
 - Never run unrestricted `cargo build` or `cargo test`.

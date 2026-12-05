@@ -57,9 +57,10 @@ BRIDGE NODE — basar-zmq-bridge
 CONSUMERS — own what the facts are for
   the robot's brain · fusion with Raneen · a display · basar-watch
 
-VIEWER NODE — nodes/webwatch.py, demo and debugging only
-  frame + events → a web page on localhost:8095: the live frame with boxes,
-  recent events with the frame each was about (AD-2, amended)
+VIEWER NODE — nodes/webwatch.py (+ webapi.py), the web app
+  frame + events → a page on :8095 (web/, Vue): the live frame with boxes,
+  recent events with the frame each was about, node health; and gestures
+  and people registered, listed, removed (AD-2, amended)
 ```
 
 Three rules explain everything below. They are Raneen's, applied to light:
@@ -119,7 +120,7 @@ analyser adds a node and an edge, never a mode in an existing node.
 byte. Raneen, a future robot core and `tools/basar-watch.py` hear Basar there
 without being dora nodes.
 
-### Viewer node — for people, while debugging
+### Viewer node — the web app, for people
 
 `nodes/webwatch.py` takes the camera's frames (newest only, like any
 reader) and the analysers' events, and serves a page on localhost: the live
@@ -129,6 +130,21 @@ It is the one node that sends pixels anywhere. It binds to localhost by
 default; on pi-bot it is part of the service and listens on the home network
 with no login, by the user's choice (AD-2, amended). Live JPEGs are encoded
 only while a browser watches.
+
+Since 2026-12-05 it is also where people manage what Basar has registered.
+The page is a Vue 3 single-page app in `web/`, built by Vite into
+`web/dist/` (`tools/build-web.sh`, run by `tools/build-nodes.sh`; not in
+git) — static files, so the node stays one plain Python process serving the
+page, the MJPEG `/stream`, the `/events` feed and a JSON API
+(`nodes/webapi.py`) from one port. Its pages: **Live**, **Gestures**
+(registered, record, remove, try them live), **People** (registered, enrol,
+remove, who is in view) and **Health**. Recording and enrolment are
+`tools/registry.py`, the same code the CLI tools run: each is a generator of
+progress steps, which a terminal prints and the node sends to the page. The
+node feeds it events from its own dataflow inputs (a tap), not ZeroMQ; both
+take the same lock files, so a terminal and a browser never record at once.
+Nuxt was not used: no server rendering is needed for one user on a LAN, and
+a static build keeps Node.js out of the running robot.
 
 ### Consumers — own what the facts are for
 

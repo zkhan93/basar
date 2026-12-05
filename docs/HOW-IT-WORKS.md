@@ -539,7 +539,7 @@ subscriber has finished connecting, so a watcher started late misses
 | change which motion is unexplained | `crates/basar/src/attention.rs`, `bin/basar-attention.rs` |
 | add an analyser | a new node — `crates/basar/src/bin/` or `nodes/` — and its edges in a dataflow |
 | test an analyser | `protocol/run-suite.sh <analyser>` |
-| see what a running dataflow sees | http://127.0.0.1:8095 — `nodes/webwatch.py` (+ `webwatch.html`) |
+| see what a running dataflow sees, manage gestures and people | http://127.0.0.1:8095 — `nodes/webwatch.py` + `webapi.py`, page from `web/` (`tools/build-web.sh`) |
 | read what a running dataflow says | `tools/basar-watch.py` |
 | know what hardware it runs on | `docs/HARDWARE.md`, `cameras/*.json` |
 | change how the Pi's camera is read | `crates/basar/src/bin/basar-camera-libcamera.rs`, `yuv.rs` (AD-12) |

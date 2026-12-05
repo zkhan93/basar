@@ -1,22 +1,27 @@
 #!/usr/bin/env python3
-"""A web page that shows what Basar sees: the live frame, detections drawn on
-it, and a history of recent events with the frame each one was about.
+"""Basar's web app: what it sees — the live frame, detections drawn on it,
+and a history of recent events with the frame each one was about — and what
+it has registered: gestures and people, recorded, listed and removed here as
+with `tools/gestures.py` and `tools/people.py` (`nodes/webapi.py`).
 
 A dora node, wired like an analyser: it takes the camera's `frame` (newest
-only) and any analysers' `event` outputs, and serves a small page — so it
-needs no ZeroMQ and no camera of its own (AD-1).
+only) and any analysers' `event` outputs, and serves the app — so it needs
+no ZeroMQ and no camera of its own (AD-1). The app itself is a Vue page
+built from `web/` into `web/dist/` (`tools/build-web.sh`); this node serves
+those files, the MJPEG stream, the event feed and the API, from one port.
 
     inputs:  frame   (from the camera node, queue_size: 1)
              <any>   (analysers' event outputs: motion/event, …)
     args:    [--host 127.0.0.1] [--port 8095] [--history 60] [--fps 10]
              [--motion summary|all]
 
-    open http://127.0.0.1:8095
+    open http://127.0.0.1:8095    (pages: /, /gestures, /people, /health)
 
 It is the one place pixels leave the dataflow, so it binds to localhost
 unless told otherwise. On pi-bot it runs with the service and `--host
 0.0.0.0`, by the user's choice: anyone on the home network can look, and
-there is no login (AD-2 amended, AD-10). Live JPEGs are encoded only while
+there is no login (AD-2 amended, AD-10) — so anyone there can also register
+and remove gestures and people (AD-2, amended 2026-12-05). Live JPEGs are encoded only while
 a browser watches; the history keeps its thumbnails either way.
 
 The pure parts — which events the history keeps, and drawing boxes — need
@@ -39,8 +44,20 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw
+from webapi import Api, Problem, Taps
 
-PAGE = Path(__file__).with_name("webwatch.html")
+# The built app. Not in git: `tools/build-web.sh` makes it (and
+# `tools/build-nodes.sh` runs that), so a page edit is never committed twice.
+DIST = Path(__file__).resolve().parent.parent / "web" / "dist"
+TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".js": "text/javascript",
+    ".css": "text/css",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".ico": "image/x-icon",
+    ".json": "application/json",
+}
 MOVED_DEG = 15.0  # motion is kept in history when it starts, or moves this far
 STILL_AFTER_S = 1.0  # …and a "stopped" entry after this long without motion
 RECENT_FRAMES = 45  # frames kept to find the one an event names (3 s at 15 fps)
@@ -227,6 +244,7 @@ class Watch:
         self.ids = itertools.count(time.time_ns() // 1_000_000)
         self.clients: list[queue.Queue] = []
         self.live_cache: tuple[int, bytes] | None = None
+        self.taps = Taps()  # every event, for a recording or a live view (webapi)
 
     # -- from dora --------------------------------------------------------
     def on_frame(self, seq: int, captured_ns: int, image: np.ndarray) -> None:
@@ -236,6 +254,7 @@ class Watch:
             self.lock.notify_all()
 
     def on_event(self, e: dict) -> None:
+        self.taps.put(e)
         with self.lock:
             if e.get("type") == "health":
                 self.health[e.get("node", "?")] = e
@@ -331,19 +350,38 @@ class Watch:
         return seq, data
 
 
+def watch_names(watch: Watch) -> dict:
+    with watch.lock:
+        return dict(watch.names)
+
+
 # ── the web server ────────────────────────────────────────────────────────
 
 
-def make_handler(watch: Watch, fps: float):
+def static_file(path: str, dist: Path = DIST) -> tuple[Path, bool] | None:
+    """The built file a GET names, and whether it may be cached; any other
+    path is a page of the app (/gestures …), so index.html. None if the app
+    is not built. Never a file outside `dist`, whatever the path says."""
+    index = dist / "index.html"
+    if not index.exists():
+        return None
+    if path.startswith("/assets/"):
+        file = (dist / path.lstrip("/")).resolve()
+        if file.is_file() and file.is_relative_to(dist.resolve()):
+            # Vite puts a hash of the contents in each asset's name: a new
+            # build is a new name, so a browser may keep these for ever.
+            return file, True
+    return index, False
+
+
+def make_handler(watch: Watch, fps: float, api: Api):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):  # quiet: dora shows stderr as warnings
             pass
 
         def do_GET(self):
             path = self.path.split("?")[0]
-            if path == "/":
-                self.send(200, "text/html; charset=utf-8", PAGE.read_bytes())
-            elif path == "/stream":
+            if path == "/stream":
                 self.stream()
             elif path == "/events":
                 self.events()
@@ -351,16 +389,89 @@ def make_handler(watch: Watch, fps: float):
                 with watch.lock:
                     data = watch.thumbs.get(int(path[7:].split(".")[0] or 0))
                 self.send(*((200, "image/jpeg", data) if data else (404, "text/plain", b"gone")))
+            elif path == "/api/gestures/live":
+                self.sse(api.gestures_live())
+            elif path == "/api/people/live":
+                self.sse(api.people_live())
+            elif path.startswith("/api/"):
+                self.answer(lambda: api.get(path))
             else:
-                self.send(404, "text/plain", b"not found")
+                found = static_file(path)
+                if found is None:
+                    self.send(
+                        503,
+                        "text/plain; charset=utf-8",
+                        b"the web app is not built: run tools/build-web.sh\n",
+                    )
+                    return
+                file, immutable = found
+                self.send(
+                    200,
+                    TYPES.get(file.suffix, "application/octet-stream"),
+                    file.read_bytes(),
+                    "public, max-age=31536000, immutable" if immutable else "no-store",
+                )
 
-        def send(self, code: int, kind: str, body: bytes) -> None:
+        def do_POST(self):
+            path = self.path.split("?")[0]
+            # JSON only: a page elsewhere can POST a form here without asking,
+            # but a JSON body needs a CORS preflight, which this server never
+            # answers — so only this app can change what is registered.
+            if not self.headers.get("Content-Type", "").startswith("application/json"):
+                self.json(415, {"error": "send JSON"})
+                return
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(length) or b"{}") if length else {}
+            except ValueError:
+                self.json(400, {"error": "not JSON"})
+                return
+            if not isinstance(body, dict):
+                self.json(400, {"error": "send an object"})
+                return
+            self.answer(lambda: api.post(path, body))
+
+        def do_DELETE(self):
+            path = self.path.split("?")[0]
+            self.answer(lambda: api.delete(path))
+
+        def answer(self, call) -> None:
+            try:
+                self.json(200, call())
+            except Problem as e:
+                self.json(e.code, {"error": str(e)})
+            except (TypeError, ValueError) as e:
+                self.json(400, {"error": str(e)})
+
+        def json(self, code: int, obj: dict) -> None:
+            self.send(code, "application/json", json.dumps(obj).encode())
+
+        def send(self, code: int, kind: str, body: bytes, cache: str = "no-store") -> None:
             self.send_response(code)
             self.send_header("Content-Type", kind)
             self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
+            self.send_header("Cache-Control", cache)
             self.end_headers()
             self.wfile.write(body)
+
+        def sse(self, messages) -> None:
+            """A live view's messages as server-sent events, until the page goes."""
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            try:
+                self.wfile.write(b": hello\n\n")
+                self.wfile.flush()
+                for m in messages:
+                    self.wfile.write(
+                        b": keep-alive\n\n" if m is None else f"data: {json.dumps(m)}\n\n".encode()
+                    )
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            finally:
+                messages.close()  # its tap goes with it
 
         def stream(self) -> None:
             """MJPEG: every browser <img> understands it, no JavaScript needed."""
@@ -394,6 +505,7 @@ def make_handler(watch: Watch, fps: float):
                     "kind": "hello",
                     "history": list(watch.history),
                     "health": list(watch.health.values()),
+                    "job": api.public(),
                 }
                 watch.clients.append(q)
             self.send_response(200)
@@ -433,10 +545,13 @@ def main() -> int:
     from dora import Node  # here, so the pure parts import without dora
 
     watch = Watch(args.history, args.motion)
-    server = ThreadingHTTPServer((args.host, args.port), make_handler(watch, args.fps))
+    api = Api(watch.taps, watch.broadcast, names=lambda: watch_names(watch))
+    server = ThreadingHTTPServer((args.host, args.port), make_handler(watch, args.fps, api))
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
     print(f"webwatch: open http://{args.host}:{args.port}", file=sys.stderr, flush=True)
+    if not (DIST / "index.html").exists():
+        print("webwatch: the web app is not built: run tools/build-web.sh", file=sys.stderr)
 
     node = Node()
     while True:

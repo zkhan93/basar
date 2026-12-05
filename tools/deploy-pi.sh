@@ -61,7 +61,13 @@ if [ "$STANDALONE" = 1 ]; then
   ssh "$HOST" 'mkdir -p ~/basar/nodes ~/basar/models'
   scp -q "$REPO"/dataflows/pi-bot.yml "$HOST":basar/dataflows/
   rsync -a --checksum "$REPO"/models/{yunet-2023mar-dynamic,sface-2021dec,nanodet-plus-m-320}.onnx "$HOST":basar/models/
-  scp -q "$REPO"/nodes/webwatch.py "$REPO"/nodes/webwatch.html "$HOST":basar/nodes/
+  # The web app: its node, the API and the registry it shares with the
+  # tools, and the built page (tools/build-web.sh; not in git).
+  [ -f "$REPO/web/dist/index.html" ] || "$REPO/tools/build-web.sh"
+  ssh "$HOST" 'mkdir -p ~/basar/tools ~/basar/web'
+  scp -q "$REPO"/nodes/webwatch.py "$REPO"/nodes/webapi.py "$HOST":basar/nodes/
+  scp -q "$REPO"/tools/registry.py "$HOST":basar/tools/
+  rsync -a --delete "$REPO"/web/dist "$HOST":basar/web/
   scp -q "$REPO"/systemd/basar.service "$HOST":/tmp/basar.service
 else
   scp -q "$REPO"/systemd/basar-daemon.service "$HOST":/tmp/basar-daemon.service

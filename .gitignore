@@ -14,3 +14,7 @@ gestures/.recording
 # Registered people: their face fingerprints (people/README.md, AD-16)
 people/*.json
 people/.*.part
+people/.enrolling
+# The web app: installed and built by tools/build-web.sh
+web/node_modules/
+web/dist/

@@ -133,6 +133,16 @@ an app: the live view as now, plus registering, listing and removing people
 and gestures, with live recording and enrolment. Vue + Vite, served by the
 web node; the CLI keeps working, on the same shared code.
 
+## The web app — managing what Basar knows
+
+**Status: done 2026-12-05** (recording and enrolment from the page still to
+be tried by the user, with their hand and face)
+
+The watcher became a web app (`web/`, Vue 3 + Vite, served by the web node):
+Live, Gestures (list, record pose/wake/ignore/swipe, remove, try live),
+People (list, enrol, remove, who is in view), Health. Everything stays
+doable from the CLI; both run `tools/registry.py` and share its locks.
+
 ## Later (not scheduled)
 
 - Crops of new faces; descriptions on demand (a small VLM, on the server).

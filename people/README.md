@@ -12,3 +12,6 @@ face, as the faces node takes them. Not in git: they are your family's faces.
 (`identified`); the gestures node, with `--people registered`, then listens
 only to registered people's hands — and to everyone's while no one is
 registered. Why Basar holds people at all: docs/DECISIONS.md AD-16.
+
+Or from the web app, http://192.168.1.103:8095 (its People page): the same
+files and the same recording code (`tools/registry.py`).

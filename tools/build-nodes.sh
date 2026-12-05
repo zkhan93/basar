@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Build Basar's Rust nodes.
 #
-#   tools/build-nodes.sh            # fmt check, clippy, tests, release build — for this machine
+#   tools/build-nodes.sh            # fmt check, clippy, tests, release build — for this machine;
+#                                   # then the web app (tools/build-web.sh)
 #   tools/build-nodes.sh --pi       # the Pi's camera node, release, in Docker (AD-15: all it runs)
 #   tools/build-nodes.sh --pi --all # every node for the Pi (tools/deploy-pi.sh --standalone)
 #   DOCKER=1 tools/build-nodes.sh   # this machine's build in Docker, as before Rust was installed
@@ -43,6 +44,8 @@ if [ "${1:-}" != "--pi" ] && [ -z "${DOCKER:-}" ] && command -v cargo >/dev/null
   capped cargo test
   capped cargo build --release
   echo "built: $REPO/crates/basar/target/release/{${BINS// /,}}"
+  # The web app too: like these binaries, the dataflow runs it from here.
+  "$REPO/tools/build-web.sh"
   exit 0
 fi
 

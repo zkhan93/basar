@@ -54,6 +54,14 @@ done
   && ok "pi-bot basar-daemon" || bad "pi-bot basar-daemon is not active (is the Pi on?)"
 if dora list 2>/dev/null | grep -qE "basar +Running +$N "; then ok "dataflow: $N nodes running"
 else bad "dataflow not running with 10 nodes: journalctl --user -u basar-dataflow -n 40"; fi
+# The web app is built, not committed (tools/build-web.sh): say so if it
+# is missing or older than its source, rather than serve a stale page.
+if [ ! -f "$REPO/web/dist/index.html" ]; then bad "web app not built: tools/build-web.sh"
+elif [ -n "$(find "$REPO/web/src" "$REPO/web/index.html" -newer "$REPO/web/dist/index.html" -print -quit)" ]; then
+  bad "web app older than web/src: tools/build-web.sh"
+elif curl -sf "$WEB/api/gestures" >/dev/null && curl -sf "$WEB/" | grep -q 'id="app"'; then
+  ok "web app and its API"
+else bad "web app or its API not answering ($WEB)"; fi
 frames=$(timeout 3 curl -s "$WEB/stream" | "$PY" -c "import sys; print(sys.stdin.buffer.read().count(b'\xff\xd8\xff'))")
 [ "${frames:-0}" -gt 5 ] && ok "web view: $frames frames in 3 s" || bad "web view: no frames ($WEB)"
 events=$(timeout 5 "$PY" - <<'PY'
