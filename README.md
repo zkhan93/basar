@@ -1,5 +1,7 @@
 # Basar
 
+[![ci](https://github.com/zkhan93/basar/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/zkhan93/basar/actions/workflows/ci.yml)
+
 **Sight for a robot. Frames in, facts out.**
 
 Basar (بصر, "sight") is a robot's vision: it looks, and reports what it sees

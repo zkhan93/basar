@@ -8,6 +8,20 @@ is a new entry.
 
 ---
 
+## 2026-12-05 — CI on GitHub Actions
+
+- `.github/workflows/ci.yml`, on every push and pull request to main: ruff,
+  pytest and the suite on the Python double; cargo fmt, clippy and tests
+  (dev profile), the release build of every node, and the suite on
+  `basar-motion` (jpeg cases included); the web app's build. Cargo, uv and
+  npm cached. No models or hardware. `pi.yml`: the Pi's cross-build, by
+  hand (`workflow_dispatch`), binaries kept as an artifact.
+- Checked locally first: all green, but `jpeg-crossing` on `basar-motion`
+  failed once in four runs (straight after a 14-minute build): watch it.
+- The old `protocol.yml` (no caches, release tests) still runs beside it.
+
+---
+
 ## 2026-12-05 — The web app: watch, and manage gestures and people
 
 **Built**

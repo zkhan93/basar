@@ -1,0 +1,144 @@
+# Every check Basar's CLAUDE.md lists under "Commands", run on each push and
+# pull request to main: what tools/build-nodes.sh, ruff, pytest and
+# protocol/run-suite.sh do by hand on the laptop. Nothing here needs the
+# robot, the camera or the models (tools/fetch-models.sh): the Rust tests and
+# the conformance suite run on rendered scenes (protocol/fixtures/scenes).
+#
+# Three jobs, side by side, so a ruff error does not wait on a Rust build:
+#   python — ruff, the pytest suite, the conformance suite on the Python double
+#   rust   — fmt, clippy, tests, the release build, the suite on basar-motion
+#   web    — the web app's production build (tools/build-web.sh)
+# The Pi's cross-build is pi.yml, by hand: it is slow and changes rarely.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# A newer push to the same branch makes the running checks moot.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # The CLI, the Python package and dora-node-api move together (AD-11);
+  # crates/basar/Cargo.toml pins the third.
+  DORA_VERSION: 1.1.0
+  # Only what the tests and the suite import, not all of tools/setup.sh:
+  # onnxruntime (a large wheel) and pyzmq are for running the real
+  # dataflow, and nothing under protocol/ loads them.
+  PY_PACKAGES: >-
+    dora-rs==1.1.0 pyarrow numpy pillow pyyaml pytest
+  CARGO_TERM_COLOR: always
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+          # No pyproject or lock file: the package list lives in this file.
+          cache-dependency-glob: .github/workflows/ci.yml
+      # Settings come from ruff.toml (line length 100, py311).
+      - name: Ruff lint
+        run: uvx ruff check protocol tools nodes
+      - name: Ruff format
+        run: uvx ruff format --check protocol tools nodes
+      - name: Python .venv
+        # The same place and Python as tools/setup.sh: run-suite.sh and the
+        # generated dataflows call .venv/bin/python by path.
+        run: |
+          uv venv -q -p 3.12 .venv
+          uv pip install -q -p .venv/bin/python $PY_PACKAGES
+      - name: dora CLI
+        run: |
+          curl -sSLf "https://github.com/dora-rs/dora/releases/download/v${DORA_VERSION}/dora-cli-x86_64-unknown-linux-gnu.tar.gz" \
+            | tar xz -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/dora-cli-x86_64-unknown-linux-gnu" >> "$GITHUB_PATH"
+      - name: Unit tests (bearings, scenes, dataflow rules, web node)
+        run: .venv/bin/python -m pytest -q protocol/tests
+      # `dora run` starts its own coordinator and daemon in-process, so the
+      # suite runs headless. The jpeg cases skip themselves here (no
+      # basar-decode built in this job); the rust job runs them.
+      - name: Conformance suite — the Python double
+        run: ./protocol/run-suite.sh
+
+  rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: crates/basar
+    steps:
+      - uses: actions/checkout@v7
+      # No toolchain action: rustup is on the runner, and with no arguments
+      # it installs what rust-toolchain.toml pins (with rustfmt and clippy),
+      # the same Rust as the Docker images. Before rust-cache, whose key
+      # includes the compiler's version.
+      - name: Rust toolchain
+        run: rustup toolchain install && rustc --version
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/basar -> target
+          # Pull requests read the cache main wrote but do not each save
+          # their own: the release target is large and the cache is shared.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # No system packages: zmq vendors libzmq (zeromq-src, built with the
+      # runner's cc/c++), zune-jpeg is pure Rust, and ort is `load-dynamic`,
+      # so ONNX Runtime is opened at run time, never linked.
+      - name: Format
+        run: cargo fmt --check
+      # Dev profile for clippy and tests: --release would link every test
+      # binary with LTO, minutes for no benefit (as in build-nodes.sh).
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Tests
+        run: cargo test
+      # Thin LTO (Cargo.toml): fat LTO over dora needed more than 4 GB to
+      # link one node; thin fits a standard runner.
+      - name: Release build (every node)
+        run: cargo build --release
+      - uses: astral-sh/setup-uv@v10
+        with:
+          enable-cache: true
+          cache-dependency-glob: .github/workflows/ci.yml
+      - name: Python .venv and the dora CLI, for the suite
+        working-directory: .
+        run: |
+          uv venv -q -p 3.12 .venv
+          uv pip install -q -p .venv/bin/python $PY_PACKAGES
+          curl -sSLf "https://github.com/dora-rs/dora/releases/download/v${DORA_VERSION}/dora-cli-x86_64-unknown-linux-gnu.tar.gz" \
+            | tar xz -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/dora-cli-x86_64-unknown-linux-gnu" >> "$GITHUB_PATH"
+      # Every case against the real analyser, plus the jpeg cases through
+      # the basar-decode just built (frames as between pi-bot and the laptop).
+      - name: Conformance suite — basar-motion
+        working-directory: .
+        run: ./protocol/run-suite.sh crates/basar/target/release/basar-motion
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      # What tools/build-web.sh does, minus its "only if the lock changed"
+      # shortcut: a fresh runner never has node_modules.
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build

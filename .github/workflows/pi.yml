@@ -1,0 +1,46 @@
+# The Pi's build, by hand only (Actions tab → pi → Run workflow): what
+# `tools/build-nodes.sh --pi` does on the laptop, so a change that breaks the
+# aarch64 cross-build shows up before a deploy does. Not on every push: it
+# builds dora's dependencies again for another target, with LTO, and the
+# camera node changes rarely. The binaries are kept as an artifact.
+name: pi
+
+on:
+  workflow_dispatch:
+    inputs:
+      all:
+        description: "Every node (--all, for deploy-pi.sh --standalone), not just the camera"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  cross-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      # tools/cross.Dockerfile builds FROM raneen-dev, an image that lives
+      # only on the laptop (Raneen's toolchain). Its recipe is the official
+      # Rust image on Debian bookworm, the Pi's glibc, plus cmake and clang;
+      # rebuilt here under the same name so the script runs unchanged. The
+      # Rust version is read from rust-toolchain.toml, so the two cannot
+      # drift.
+      - name: raneen-dev stand-in
+        run: |
+          RUST=$(sed -n 's/^channel = "\(.*\)"/\1/p' crates/basar/rust-toolchain.toml)
+          echo "Rust $RUST, bookworm"
+          docker build -q -t raneen-dev - <<EOF
+          FROM rust:${RUST}-bookworm
+          RUN apt-get update -qq && apt-get install -y -qq cmake clang libclang-dev pkg-config >/dev/null \
+           && rm -rf /var/lib/apt/lists/* && rustup component add rustfmt clippy
+          EOF
+      - name: Cross-build for aarch64 (Docker)
+        run: tools/build-nodes.sh --pi ${{ inputs.all && '--all' || '' }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: basar-pi-aarch64
+          path: crates/basar/target/pi/
+          retention-days: 14
