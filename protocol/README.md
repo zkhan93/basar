@@ -143,8 +143,14 @@ have `captured_ns`: the capture time of the frame the fact was computed from.
 | `moved` | a live track really moved: its bearing changed by 2° or more since it was last reported. Never a heartbeat — something still says nothing between `appeared` and `disappeared` | the keys of `appeared`, and `velocity_dps` |
 | `unexplained_motion` | motion over nothing the faces or objects nodes are following (§3.4); once a second at most per place | `captured_ns`, `box`, `azimuth`, `elevation`, `amount`, `edge` |
 | `disappeared` | a track has not been seen for its timeout | `track`, `label`, `box`, `azimuth`, `elevation` (where it was last), `seen_s` |
-| `fingerprint` | the faces node embedded a face: when its track appears, then every 5 s | `captured_ns`, `track`, `model`, `vector` (unit length), `face_px` |
+| `fingerprint` | the faces node embedded a face: when its track appears, then every 5 s (`--fingerprint-every`; 1 s in robot.yml) | `captured_ns`, `track`, `model`, `vector` (unit length), `face_px` |
 | `hand_pose` | the hands node analysed a frame with a live hand in it: every such frame, for each hand that has `appeared` | `captured_ns`, `track`, `label: "hand"`, `side`, `side_score`, `confidence`, `box`, `azimuth`, `elevation`, `landmarks` |
+| `people` | the people node read its folder (AD-16): at start, and whenever someone is enrolled or removed | `names` |
+| `identified` | the people node matched a face track's fingerprint: its first answer, and whenever it changes to a name | `captured_ns`, `track` (the faces node's), `label: "face"`, `person` (a name, or `null`: no one registered), `similarity` |
+| `gestures` | the gestures node read its folder: at start, and whenever a gesture is registered or removed | `wake` (a name, or `null`), `commands` (names) |
+| `gesture_armed` | the wake gesture was held `--wake-hold` (1 s) by a hand of the node's `--hand` side (its track's majority vote; `side` is that vote): commands from this hand count for `armed_s`. With `--people registered`, only a hand linked to a registered person's face arms it (anyone's while no one is registered) | `captured_ns`, `track`, `side`, `wake`, `azimuth`, `elevation`, `armed_s`, `face`, `person` |
+| `gesture` | a command, by the hand that armed it: a pose held ~0.4 s, or a swipe | `captured_ns`, `track`, `side`, `name`, `kind` (`"pose"` / `"swipe"`), `distance` (pose), `travel` (swipe), `held_s`, `azimuth`, `elevation`, `face`, `person` |
+| `gesture_disarmed` | the armed window closed with no command | `track`, `reason`: `"timeout"` or `"hand lost"` |
 | `health` | every 2 s, and once just before `bye` | `frames_received`, `frames_skipped`, `latency_ms: {p50, max}` (capture → event, over the period; `null` if no event); analysers that look only sometimes add `frames_analysed`; nodes that follow tracks add `tracks`, the ids alive now |
 | `error` | anything wrong | `message` |
 | `bye` | last event before a clean exit | — |
@@ -172,9 +178,17 @@ have `captured_ns`: the capture time of the frame the fact was computed from.
   `confidence`: the detector's score, 0–1.
 - `vector`: the face's fingerprint — numbers whose cosine similarity with
   another face's says whether it is the same person (above ~0.36 for SFace,
-  the model named in `model`). Basar never names anyone: remembering and
-  naming people is the robot core's job (AD-2). `face_px`: the face's width
-  in pixels — below ~40, a fingerprint is a guess.
+  the model named in `model`). `face_px`: the face's width in pixels —
+  below ~40, a fingerprint is a guess. Naming is the people node's, from
+  the people registered in `people/` (AD-16), never the faces node's: a
+  consumer that keeps its own list of people uses the fingerprints as before.
+- `person` (in `identified`, `gesture_armed`, `gesture`): a registered
+  person's name, or `null`. `identified.similarity`: the cosine similarity
+  of the fingerprint to that person's nearest enrolled one (≥ 0.45 names
+  them). A name, once given to a face track, is held through doubtful
+  fingerprints and changes only to another name. `face` (in gesture
+  events): the faces node's track the hand was linked to — the nearest
+  face within ~5 of its widths — or `null`.
 - `landmarks` (in `hand_pose`): 21 points `[x, y, z]` in MediaPipe's order
   — 0 the wrist; then thumb 1–4, index 5–8, middle 9–12, ring 13–16, little
   17–20, each from its base to its tip. `x`, `y` are 0–1 of the image like
@@ -186,6 +200,21 @@ have `captured_ns`: the capture time of the frame the fact was computed from.
   A pose is a measurement, not a fact like `appeared`: it comes as often as
   the node looks (up to the camera's rate while a hand is followed), and
   gestures are recognised from it downstream (PLAN.md phase C).
+- Gestures (PLAN.md phase C): `name` is a registered gesture's —
+  registered and removed by the user (`tools/gestures.py`), so consumers
+  map names to actions, and learn the current names from `gestures`.
+  `track` is the hands node's track (`(hands, track)` names the hand).
+  `distance`: how far the pose was from the nearest recorded example, in
+  palm sizes (0 identical; ~0.35 is the limit); `null` for a swipe.
+  A swipe is defined by a direction, not recorded: the armed hand's palm
+  travels ≥ 1 palm size within 1 s, mostly one way — `left` / `right` /
+  `up` / `down` in the person's own frame if they face the camera (their
+  right is the image's left); recorded by showing (`record-swipe`), the
+  name is whichever of these that movement is in the image. `travel`: how far, in palm sizes; `held_s`: how
+  long the move took. A command only ever follows
+  `gesture_armed` from the same hand, so one `gesture` is one deliberate
+  act: no consumer needs to debounce it. Basar says which gesture; what it
+  means is the robot's to decide (AD-2).
 - `frames_received`: frames this node got, from its start. `frames_skipped`:
   the sum of `seq` gaps it saw — frames the camera dropped plus frames dora
   dropped while this node was busy.

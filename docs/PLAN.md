@@ -86,31 +86,52 @@ across a room.
 
 ## Phase C — Gestures: a wake pose, then a command
 
-**Status: planned**
+**Status: in progress** — wake pose and swipes working live (2026-12-05);
+the web app for managing them is being built (phase D).
 
 `basar-gestures`: Rust, no model — it reads `hand_pose` and matches against
-gestures the user records. Basar says *that* a gesture happened, with its
-bearing and hand; what the robot *does* about it is downstream (AD-2).
+gestures the user records. Basar says *that* a gesture happened, by whose
+hand and from where; what the robot *does* about it is downstream (AD-2).
 
-- **Matching:** each pose normalised (wrist at the origin, scaled by the
-  palm, rotated to it, left hands mirrored). Held poses: nearest recorded
-  example within a threshold, held ~300 ms. Movements (wave, swipe, circle):
-  dynamic time warping over a short window of pose + wrist path.
-- **Wake, then command** (the user's design, 2026-12-03): idle → only the
-  wake pose counts (held ~1 s) → `gesture_armed` → for ~4 s, commands *from
-  the same hand* count → `gesture` → idle; on timeout `gesture_disarmed`.
-  `gesture_armed` exists so the robot can acknowledge (a light, a sound):
-  without feedback people repeat themselves and misfires grow.
-- **Recording:** `tools/record-gesture.py` listens to `hand_pose`, the user
-  performs the gesture 3–5 times, it writes `gestures/<name>.json`. The
-  wake pose is recorded like any other.
+What was built, against what was planned:
+- **Held poses**: normalised (wrist at the origin, palm-sized, left hands
+  mirrored, *not* rotated: which way a hand points is part of it), matched
+  to the nearest recorded example *and* nearest overall, compared both ways
+  round because a side-on hand's left/right is guessed wrong a quarter of
+  the time. **Ignore poses** (fist, relaxed) are recorded so a resting hand
+  is nearer them than the wake pose.
+- **Wake, then command**: the wake pose held `--wake-hold` (1 s; it was
+  0.3 s for a day, and a resting hand armed it), then 4 s for a command
+  from the same hand. Right hands only (`--hand right`, a majority vote per
+  track), and only registered people's (`--people registered`, AD-16).
+- **Swipes instead of DTW**: a direction, not a recording — once armed,
+  the palm travels ≥ 1 palm size within 1 s, mostly one way. Shown, not
+  named (`record-swipe`), since side-on to the camera "my right" is no
+  fixed way across the image.
+- **Recording**: `tools/gestures.py record | record-swipe | remove | list |
+  test`; the node re-reads `gestures/` each second.
+- **Feedback**: `tools/gesture-listener.py`, the downstream example, plays
+  a chirp on `gesture_armed` and a tone per swipe.
 
-| # | Step | Done when |
+| # | Step | Status |
 | --- | --- | --- |
-| C1 | Protocol: `gesture`, `gesture_armed`, `gesture_disarmed` in `protocol/README.md` | spec + conformance cases from recorded `hand_pose` files, no camera needed |
-| C2 | Held poses + the wake/command state machine | passes the recorded cases |
-| C3 | The recording tool | a new gesture recorded and recognised live |
-| C4 | Movement gestures (DTW) | wave and swipe recognised live |
+| C1 | Protocol: `gestures`, `gesture_armed`, `gesture`, `gesture_disarmed` | done 2026-12-03 (spec; conformance cases from recorded `hand_pose` still to do) |
+| C2 | Held poses + the wake/command state machine | done 2026-12-03, unit-tested |
+| C3 | The recording tool | done 2026-12-03 |
+| C4 | Movement gestures | swipes done 2026-12-04; other movements (wave, circle) not needed yet |
+| C5 | Whose hand: people registered, faces named, gestures from them only | done 2026-12-05 (AD-16) |
+
+**Open:** about half of fast swipes lose the hand (blur, low in the frame);
+a 1 s reclaim helps only when the hand is found again near where it went.
+A child's hand nearer the user's face than the child's is linked to the
+user. Faces at the desk are ~40–60 px, the edge of a reliable fingerprint.
+
+## Phase D — A web app to manage Basar
+
+**Status: in progress** (its own session, 2026-12-05). The watcher becomes
+an app: the live view as now, plus registering, listing and removing people
+and gestures, with live recording and enrolment. Vue + Vite, served by the
+web node; the CLI keeps working, on the same shared code.
 
 ## Later (not scheduled)
 

@@ -20,6 +20,9 @@
 //! | [`yuv`] | I420 → RGB24, for camera nodes (AD-3: convert once, at the camera) |
 //! | [`track`] | detections in single frames → tracks that appear, move and disappear (AD-7) |
 //! | [`gate`] | when a model node should look: after motion, while tracking, every 5 s |
+//! | [`gesture`] | held hand poses matched to recorded ones, behind a wake pose |
+//! | [`people`] | the registered people, and which of them a face fingerprint is (AD-16) |
+//! | [`folder`] | a folder of registered things, read again when it changes |
 //! | [`imgops`] | resize, and the warp that straightens a face |
 //! | [`models`] | YuNet, SFace and NanoDet-Plus on ONNX Runtime (AD-13) |
 //! | [`hands`] | MediaPipe palm detection + 21 hand landmarks, and the turned hand region |
@@ -30,8 +33,10 @@
 pub mod attention;
 pub mod camera;
 pub mod event;
+pub mod folder;
 pub mod frame;
 pub mod gate;
+pub mod gesture;
 pub mod hands;
 pub mod health;
 pub mod imgops;
@@ -39,6 +44,7 @@ pub mod jpeg;
 pub mod models;
 pub mod motion;
 pub mod node;
+pub mod people;
 pub mod report;
 pub mod track;
 pub mod yuv;

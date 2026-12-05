@@ -52,6 +52,7 @@ dora run dataflows/play.yml  +  http://127.0.0.1:8095 (web watcher)   # run it a
 .venv/bin/python tools/basar-watch.py                                 # the same events, as text
 tools/build-nodes.sh && tools/install-server.sh                       # the laptop as the server: coordinator, daemon, dataflow (user services)
 tools/build-nodes.sh --pi && tools/deploy-pi.sh                       # pi-bot: the camera node + its dora daemon (basar-daemon.service)
+tools/up.sh [--check|--stop]                                          # THE way Basar starts (nothing auto-starts): restart both machines' services and every node, then check frames and events flow
 ```
 
 **Eyes on pi-bot, brain on the laptop** (AD-15, since 2026-12-03). One

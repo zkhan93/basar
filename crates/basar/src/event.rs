@@ -68,6 +68,62 @@ pub enum Event {
         elevation: f64,
         landmarks: Vec<[f64; 3]>,
     },
+    /// The wake gesture was held: commands from this hand count for
+    /// `armed_s` (PLAN.md phase C). Lets the robot acknowledge it.
+    GestureArmed {
+        captured_ns: u64,
+        track: u64,
+        side: String,
+        wake: String,
+        azimuth: f64,
+        elevation: f64,
+        armed_s: f64,
+        /// The face the hand was linked to, and who that is, if enrolled.
+        face: Option<u64>,
+        person: Option<String>,
+    },
+    /// A registered command gesture, held by the hand that woke it.
+    Gesture {
+        captured_ns: u64,
+        track: u64,
+        side: String,
+        name: String,
+        /// "pose" or "swipe".
+        kind: &'static str,
+        /// A pose: how far from the nearest recorded example, in palm
+        /// sizes (0 identical). `None` for a swipe.
+        distance: Option<f64>,
+        /// A swipe: how far the palm travelled, in palm sizes.
+        travel: Option<f64>,
+        held_s: f64,
+        azimuth: f64,
+        elevation: f64,
+        face: Option<u64>,
+        person: Option<String>,
+    },
+    /// The armed window closed without a command.
+    GestureDisarmed {
+        track: u64,
+        reason: &'static str,
+    },
+    /// What is registered, sent at start and whenever it changes.
+    /// The people node matched a face track's fingerprint to the people
+    /// registered (`people/`): who it is, or `None` for someone not
+    /// registered. Sent when a track's answer first comes, and when it changes.
+    Identified {
+        captured_ns: u64,
+        track: u64,
+        person: Option<String>,
+        similarity: f64,
+    },
+    /// The people node read its folder: who is registered now.
+    People {
+        names: Vec<String>,
+    },
+    Gestures {
+        wake: Option<String>,
+        commands: Vec<String>,
+    },
     Health(Health),
     Error {
         message: String,
@@ -211,6 +267,67 @@ impl Event {
                     "landmarks": landmarks.iter().map(|p| p.map(round4)).collect::<Vec<_>>(),
                 }),
             ),
+            Event::GestureArmed {
+                captured_ns,
+                track,
+                side,
+                wake,
+                azimuth,
+                elevation,
+                armed_s,
+                face,
+                person,
+            } => (
+                "gesture_armed",
+                json!({
+                    "captured_ns": captured_ns, "track": track, "side": side, "wake": wake,
+                    "azimuth": round1(*azimuth), "elevation": round1(*elevation),
+                    "armed_s": round1(*armed_s), "face": face, "person": person,
+                }),
+            ),
+            Event::Gesture {
+                captured_ns,
+                track,
+                side,
+                name,
+                kind,
+                distance,
+                travel,
+                held_s,
+                azimuth,
+                elevation,
+                face,
+                person,
+            } => (
+                "gesture",
+                json!({
+                    "captured_ns": captured_ns, "track": track, "side": side, "name": name,
+                    "kind": kind, "distance": distance.map(round4),
+                    "travel": travel.map(round1), "held_s": round1(*held_s),
+                    "azimuth": round1(*azimuth), "elevation": round1(*elevation),
+                    "face": face, "person": person,
+                }),
+            ),
+            Event::GestureDisarmed { track, reason } => (
+                "gesture_disarmed",
+                json!({ "track": track, "reason": reason }),
+            ),
+            Event::Identified {
+                captured_ns,
+                track,
+                person,
+                similarity,
+            } => (
+                "identified",
+                json!({
+                    "captured_ns": captured_ns, "track": track, "label": "face",
+                    "person": person, "similarity": round4(*similarity),
+                }),
+            ),
+            Event::People { names } => ("people", json!({ "names": names })),
+            Event::Gestures { wake, commands } => {
+                ("gestures", json!({ "wake": wake, "commands": commands }))
+            }
             Event::Health(h) => {
                 let mut body = json!({
                     "frames_received": h.frames_received,

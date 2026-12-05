@@ -66,7 +66,10 @@ nodes:
 
   # Faces and objects still look only around motion (§3.3), but on the
   # server they can look more often and at full resolution than on the Pi
-  # (2 and 0.5 looks a second there, faces at half size).
+  # (2 and 0.5 looks a second there, faces at half size). Faces also look
+  # every frame (up to 5 a second) while one is followed, and fingerprint
+  # once a second: the people node names faces from those, and a still
+  # face otherwise got one look, and one fingerprint, per 5 s (AD-16).
   - id: faces
     deploy: {machine: laptop, working_dir: /home/zeeshan/repos/basar/dataflows}
     path: ../crates/basar/target/release/basar-faces
@@ -74,10 +77,21 @@ nodes:
       --max-fps 5
       --camera ../cameras/pi-bot-imx708-wide.json --models ../models
       --onnxruntime ../.venv/lib/python3.12/site-packages/onnxruntime/capi
-      --threads 2 --look-on-motion
+      --threads 2 --look-on-motion --look-while-tracking --fingerprint-every 1
     inputs:
       frame: {source: decode/frame, queue_size: 1}
       motion: {source: motion/event, queue_size: 1000}
+    outputs: [event]
+    restart_policy: on-failure
+    max_restarts: 5
+
+  # Who a face is, from people/ (AD-16): tools/people.py enrol <name>.
+  - id: people
+    deploy: {machine: laptop, working_dir: /home/zeeshan/repos/basar/dataflows}
+    path: ../crates/basar/target/release/basar-people
+    args: --camera ../cameras/pi-bot-imx708-wide.json --people ../people
+    inputs:
+      faces: {source: faces/event, queue_size: 1000}
     outputs: [event]
     restart_policy: on-failure
     max_restarts: 5
@@ -118,6 +132,25 @@ nodes:
     restart_policy: on-failure
     max_restarts: 5
 
+  # Gestures (PLAN.md phase C): no model, no frames — the hands node's poses
+  # matched against the gestures in ../gestures, behind a wake pose.
+  # Register and remove them with tools/gestures.py; read again on change.
+  - id: gestures
+    deploy: {machine: laptop, working_dir: /home/zeeshan/repos/basar/dataflows}
+    path: ../crates/basar/target/release/basar-gestures
+    # Right hands of registered people only (the user's choice, 2026-12-04/05),
+    # the wake pose held 1 s — change it here, restart with tools/up.sh.
+    args: >-
+      --camera ../cameras/pi-bot-imx708-wide.json --gestures ../gestures
+      --hand right --people registered --wake-hold 1.0
+    inputs:
+      hands: {source: hands/event, queue_size: 1000}
+      faces: {source: faces/event, queue_size: 1000}
+      people: {source: people/event, queue_size: 1000}
+    outputs: [event]
+    restart_policy: on-failure
+    max_restarts: 5
+
   # Motion joined with tracks: what moved that nothing known explains (§3.4).
   - id: attention
     deploy: {machine: laptop, working_dir: /home/zeeshan/repos/basar/dataflows}
@@ -144,6 +177,8 @@ nodes:
       faces: {source: faces/event, queue_size: 1000}
       objects: {source: objects/event, queue_size: 1000}
       hands: {source: hands/event, queue_size: 1000}
+      gestures: {source: gestures/event, queue_size: 1000}
+      people: {source: people/event, queue_size: 1000}
       attention: {source: attention/event, queue_size: 1000}
 
   # The web view, on every interface with no login, as it was on the Pi by
@@ -165,4 +200,6 @@ nodes:
       faces: {source: faces/event, queue_size: 1000}
       objects: {source: objects/event, queue_size: 1000}
       hands: {source: hands/event, queue_size: 1000}
+      gestures: {source: gestures/event, queue_size: 1000}
+      people: {source: people/event, queue_size: 1000}
       attention: {source: attention/event, queue_size: 1000}

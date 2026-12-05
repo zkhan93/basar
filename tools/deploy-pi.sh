@@ -93,7 +93,9 @@ else
   sudo install -m 644 /tmp/basar-daemon.service /etc/systemd/system/basar-daemon.service
   sudo systemctl daemon-reload
   sudo systemctl disable -q --now basar 2>/dev/null || true
-  sudo systemctl enable -q basar-daemon
+  # Not enabled: Basar starts by hand, with tools/up.sh on the laptop
+  # (the user's choice, 2026-12-03).
+  sudo systemctl disable -q basar-daemon 2>/dev/null || true
   sudo systemctl restart basar-daemon
   sleep 3
   systemctl --no-pager --lines=0 status basar-daemon | head -3

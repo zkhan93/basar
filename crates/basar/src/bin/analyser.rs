@@ -34,6 +34,9 @@ pub struct Args {
     /// `--look-while-tracking`: every frame (up to `--max-fps`) while a
     /// track is live, not once a second (hands).
     pub follow: bool,
+    /// `--fingerprint-every`: seconds between a face track's fingerprints
+    /// (faces).
+    pub fingerprint_every: f64,
 }
 
 /// What one analysed frame's tracking came to, for [`Analyser::after`].
@@ -71,6 +74,7 @@ pub fn parse(name: &'static str, threshold: f32, max_fps: f64) -> Result<Args, S
         max_fps,
         detect_scale: 1.0,
         follow: false,
+        fingerprint_every: 5.0,
     };
     while let Some(flag) = it.next() {
         let mut value = || it.next().ok_or_else(|| format!("{flag} needs a value"));
@@ -82,6 +86,13 @@ pub fn parse(name: &'static str, threshold: f32, max_fps: f64) -> Result<Args, S
             "--threshold" => a.threshold = value()?.parse().map_err(|_| "--threshold: a number")?,
             "--look-on-motion" => a.gated = true,
             "--look-while-tracking" => a.follow = true,
+            "--fingerprint-every" => {
+                a.fingerprint_every = value()?
+                    .parse()
+                    .ok()
+                    .filter(|s: &f64| *s > 0.0)
+                    .ok_or("--fingerprint-every: seconds, more than 0")?
+            }
             "--max-fps" => a.max_fps = value()?.parse().map_err(|_| "--max-fps: a number")?,
             "--detect-scale" => {
                 a.detect_scale = value()?

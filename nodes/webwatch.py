@@ -169,6 +169,8 @@ def draw(
             name = f"{name} {e['track']}"
         if e.get("side"):
             name = f"{e['side']} {name}"
+        if e.get("person"):
+            name = f"{e['person']} · {name}"
         label = f"{name} {side(float(e.get('azimuth', 0)))}"
         speed = e.get("velocity_dps")
         if speed and abs(speed[0]) >= 1:
@@ -214,6 +216,7 @@ class Watch:
         self.recent: deque[tuple[int, np.ndarray]] = deque(maxlen=RECENT_FRAMES)
         self.boxes: list[dict] = []  # the latest motion box per node, for the live view
         self.tracks: dict[tuple, dict] = {}  # (node, track) → its latest appeared/moved
+        self.names: dict[int, str | None] = {}  # faces track → who (people node)
         self.unexplained: list[dict] = []  # recent unexplained_motion, for the live view
         self.history: deque[dict] = deque(maxlen=history)
         self.thumbs: dict[int, bytes] = {}
@@ -247,10 +250,20 @@ class Watch:
                 self.broadcast({"kind": "health", "event": e})
                 return
             kind = e.get("type")
-            if kind in TRACK_EVENTS:
+            if kind == "identified":
+                # The people node names a faces-node track (AD-16): draw it.
+                self.names[e.get("track")] = e.get("person")
+                face = self.tracks.get(("faces", e.get("track")))
+                if face:
+                    face["person"] = e.get("person")
+            elif kind in TRACK_EVENTS:
+                if e.get("label") == "face":
+                    e = {**e, "person": self.names.get(e.get("track"))}
                 self.tracks[(e.get("node"), e.get("track"))] = e
             elif kind == "disappeared":
                 self.tracks.pop((e.get("node"), e.get("track")), None)
+                if e.get("label") == "face":
+                    self.names.pop(e.get("track"), None)
             elif kind == "motion":
                 # Each separate region, unlabelled: raw motion is context.
                 regions = e.get("regions") or [e]

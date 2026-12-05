@@ -6,3 +6,11 @@ __pycache__/
 out/
 # tools/fetch-models.sh downloads these; too big for git
 models/
+
+# Recorded hand gestures: personal (gestures/README.md)
+gestures/*.json
+gestures/.*.part
+gestures/.recording
+# Registered people: their face fingerprints (people/README.md, AD-16)
+people/*.json
+people/.*.part

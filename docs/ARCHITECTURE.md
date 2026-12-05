@@ -43,7 +43,9 @@ ANALYSER NODES — own turning pixels into facts, one node each
   basar-objects (Rust + ONNX)    80 COCO objects followed over time (AD-13)
   basar-attention (Rust)         motion joined with tracks: what moved, unnamed (AD-14)
   basar-hands (Rust + ONNX)      hands followed, 21 points each frame (PLAN.md phase B)
-  gestures                        (next: PLAN.md phase C)
+  basar-people (Rust)            who a face is, from people/ registered (AD-16)
+  basar-gestures (Rust)          registered hand gestures, behind a wake pose, from
+                                 registered people's right hands (PLAN.md phase C)
   descriptions                    (later)
   camera.json: what the pixels mean in the world (AD-6)
 

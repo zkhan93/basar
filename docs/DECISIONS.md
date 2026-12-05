@@ -62,6 +62,12 @@ browser watches; and removing the `webwatch` node from the dataflow turns it
 off. A login, or binding to a VPN interface, is the first thing to add if
 the robot leaves the home network.
 
+**Amended 2026-12-05, by the user's choice (AD-16).** Basar now names
+people: the people it has registered, by a node of its own
+(`basar-people`), and the gestures node listens only to their hands when
+told to (`--people registered`). Behaviour — what to *do* about a person or
+a gesture — stays the consumer's; the faces node still only fingerprints.
+
 ### AD-3 — One pixel format, fixed by the contract: RGB24
 
 Frames are packed RGB24, top row first, at a resolution declared at startup
@@ -231,6 +237,38 @@ run there anyway.
 - **Keeping cheap analysers (motion) on the Pi** — it saves a few percent
   and splits every dataflow decision across two places.
 - **H.264** — see above.
+
+### AD-16 — Basar registers people, and names faces; gestures listen to the registered
+
+*2026-12-05, the user's choice.* People are registered in Basar —
+`people/<name>.json`, a few face fingerprints each, written by
+`tools/people.py enrol` and removed by `remove`, not in git — and a node of
+its own, `basar-people`, names the faces node's tracks from them
+(`identified`: a name, or `null` for someone not registered). The gestures
+node links each hand to the nearest face within arm's reach and, with
+`--people registered`, arms only for a registered person's hand; its events
+say who (`person`).
+
+**Why.** "I don't want my kid to just swipe and it's gone": whose hand it
+was has to decide whether a gesture counts at all, and deciding that in
+each consumer would leave the armed chirp, the 4 s window and every new
+consumer open to anyone. The user also wants people managed in one place,
+so more can be built on names later; consumers that want their own idea
+of people still get the fingerprints, unchanged.
+
+**Rejected.** Fingerprints out, naming downstream (AD-2 as it stood):
+Raneen's rule, and still the right one for *behaviour* — but a name is a
+fact about a face, as a label is about an object, and the user wanted
+Basar to own it. Naming inside the faces node: it would make the faces
+node's output depend on a folder of policy, and a consumer that names
+people itself would have no faces node without it. Telling a child's hand
+by its size: hand size in pixels depends on distance more than on age.
+
+**Costs.** A turned head is fingerprinted worse — enrol from where the
+camera will see you. A child's hand nearer your face than theirs is
+linked to you. No face in view means no gesture counts: the safe way to
+fail. Faces are fingerprinted once a second on the server
+(`--fingerprint-every 1`), not every 5 s, so a face is named quickly.
 
 ### AD-14 — Motion belongs to what moved; only unexplained motion is news
 

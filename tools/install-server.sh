@@ -10,8 +10,11 @@
 # binaries (tools/build-nodes.sh), the models (tools/fetch-models.sh) and the
 # venv (tools/setup.sh).
 #
-# The services run while you are logged in. To run them from boot without a
-# login:  loginctl enable-linger "$USER"
+# The services are installed but not enabled: Basar starts when you say so,
+# with tools/up.sh, and stops with tools/up.sh --stop — never at login or boot
+# (the user's choice, 2026-12-03). To have it start at login instead:
+# systemctl --user enable basar-coordinator basar-daemon basar-dataflow
+# (and from boot without a login: loginctl enable-linger "$USER").
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 SERVER="${1:-$(ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p')}"
@@ -29,7 +32,7 @@ for unit in "$REPO"/systemd/laptop/*.service; do
   sed -e "s|@REPO@|$REPO|g" -e "s|@SERVER@|$SERVER|g" "$unit" > "$UNITS/$(basename "$unit")"
 done
 systemctl --user daemon-reload
-systemctl --user enable -q basar-coordinator basar-daemon basar-dataflow
+systemctl --user disable -q basar-coordinator basar-daemon basar-dataflow 2>/dev/null || true
 systemctl --user restart basar-coordinator basar-daemon basar-dataflow
 echo "server: $SERVER   repo: $REPO"
 echo "pi-bot dials $SERVER — tools/deploy-pi.sh --server $SERVER sets it there"

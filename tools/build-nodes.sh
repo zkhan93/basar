@@ -30,7 +30,7 @@ IMAGE="${IMAGE:-raneen-dev}"
 # instead of the machine thrashing.
 JOBS="${CARGO_BUILD_JOBS:-2}"
 LIMITS=(--memory 4g --memory-swap 4g -e CARGO_BUILD_JOBS="$JOBS")
-BINS="basar-attention basar-camera-libcamera basar-decode basar-motion basar-faces basar-hands basar-objects basar-zmq-bridge"
+BINS="basar-attention basar-camera-libcamera basar-decode basar-motion basar-faces basar-gestures basar-hands basar-objects basar-people basar-zmq-bridge"
 
 if [ "${1:-}" != "--pi" ] && [ -z "${DOCKER:-}" ] && command -v cargo >/dev/null; then
   cd "$REPO/crates/basar"

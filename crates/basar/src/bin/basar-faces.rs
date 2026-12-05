@@ -7,15 +7,18 @@
 //!                   · fingerprint · health · error · bye
 //! args:    --camera <camera.json> --onnxruntime <libonnxruntime.so or its dir>
 //!          [--models ../models] [--threads 1] [--threshold 0.6] [--look-on-motion]
-//!          [--max-fps 3] [--detect-scale 1.0]
+//!          [--max-fps 3] [--detect-scale 1.0] [--fingerprint-every 5]
 //!
 //! `--detect-scale 0.5` detects on a half-size copy (4× cheaper; faces under
 //! ~20 px at full size are missed) and fingerprints from the full frame.
 //! ```
 //!
 //! YuNet finds faces and their landmarks; the tracker follows them; SFace
-//! fingerprints a face when its track appears and every 5 s after — never
-//! every frame, because one fingerprint costs ~0.6 s on a Pi 4. Detection and
+//! fingerprints a face when its track appears and every 5 s after
+//! (`--fingerprint-every`) — never every frame, because one fingerprint
+//! costs ~0.6 s on a Pi 4. On the server it is milliseconds, and the
+//! people node names faces from these, so robot.yml asks for one a second:
+//! a face is named a second after a head turns, not five. Detection and
 //! fingerprinting are one node on purpose: the fingerprint needs the frame
 //! and the landmarks the detector just produced, and a second process would
 //! only add memory and a hand-off (docs/DECISIONS.md AD-13).
@@ -36,8 +39,7 @@ use basar::models::{Face, Runtime, SFace, YuNet};
 use basar::track::Detection;
 
 const USAGE: &str = "basar-faces --camera <camera.json> --onnxruntime <path> [--models dir] \
-[--threads 1] [--threshold 0.6] [--look-on-motion] [--max-fps n]";
-const REFINGERPRINT: Duration = Duration::from_secs(5);
+[--threads 1] [--threshold 0.6] [--look-on-motion] [--max-fps n] [--fingerprint-every s]";
 
 struct Faces {
     _runtime: Runtime,
@@ -48,6 +50,7 @@ struct Faces {
     /// `--detect-scale`: detect on a copy this much smaller.
     scale: f64,
     last_fingerprint: HashMap<u64, Instant>,
+    refingerprint: Duration,
 }
 
 impl Analyser for Faces {
@@ -102,7 +105,7 @@ impl Analyser for Faces {
                 || self
                     .last_fingerprint
                     .get(&track)
-                    .is_some_and(|t| now.duration_since(*t) >= REFINGERPRINT);
+                    .is_some_and(|t| now.duration_since(*t) >= self.refingerprint);
             if !due {
                 continue;
             }
@@ -148,6 +151,7 @@ fn main() -> ExitCode {
                 seen: Vec::new(),
                 scale: args.detect_scale,
                 last_fingerprint: HashMap::new(),
+                refingerprint: Duration::from_secs_f64(args.fingerprint_every),
             })
         },
     )

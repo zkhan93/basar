@@ -51,6 +51,14 @@ const ACCEPT: f32 = 0.8;
 /// While fewer than two hands are followed, look for another this often.
 const SEARCH_EVERY: Duration = Duration::from_secs(1);
 const MAX_HANDS: usize = 2;
+/// A followed hand the landmark model lost is still claimed for this long:
+/// a hand found again by the palm detector in that time, near where it was,
+/// is that hand, not a new one. A fast swipe blurs the hand out of its
+/// region for a frame or two; as a new track it disarmed the gesture it was
+/// making ("hand lost", twice in the first swipe test). The tracker's
+/// overlap could not join them — the hand had moved a box-width or more —
+/// and the tracker keeps a missed track alive for 1.5 s, so this is shorter.
+const RECLAIM: Duration = Duration::from_millis(1000);
 
 struct Hands {
     _runtime: Runtime,
@@ -65,6 +73,9 @@ struct Hands {
     /// This frame's hands, in the order of the detections returned, with
     /// the track each was looked for as.
     seen: Vec<(Hand, Option<u64>)>,
+    /// Followed hands the landmark model lost: where they were, their
+    /// track, and when ([`RECLAIM`]).
+    missing: Vec<(Roi, u64, Instant)>,
     last_search: Option<Instant>,
 }
 
@@ -72,13 +83,18 @@ impl Analyser for Hands {
     fn detect(&mut self, frame: &Frame) -> Result<Vec<Detection>, String> {
         let (w, h) = (frame.width as usize, frame.height as usize);
         let mut hands: Vec<(Hand, Option<u64>)> = Vec::new();
+        let now = Instant::now();
         for (roi, track) in std::mem::take(&mut self.regions) {
             let hand = self.landmarks.estimate(frame.pixels, w, h, &roi)?;
             if hand.presence >= KEEP {
                 hands.push((hand, Some(track)));
+            } else {
+                self.missing.push((roi, track, now));
             }
         }
-        let now = Instant::now();
+        self.missing.retain(|(_, track, when)| {
+            now.duration_since(*when) < RECLAIM && !hands.iter().any(|h| h.1 == Some(*track))
+        });
         let due = hands.is_empty()
             || self
                 .last_search
@@ -102,7 +118,8 @@ impl Analyser for Hands {
                     .landmarks
                     .estimate(frame.pixels, w, h, &Roi::from_palm(&palm))?;
                 if hand.presence >= ACCEPT {
-                    hands.push((hand, None));
+                    let follows = self.reclaim(&hand, w as f64);
+                    hands.push((hand, follows));
                 }
             }
         }
@@ -128,6 +145,10 @@ impl Analyser for Hands {
     }
 
     fn after(&mut self, frame: &Frame, tracked: &Tracked) -> Vec<Event> {
+        // A lost hand's track that the tracker has given up on is not
+        // reclaimable.
+        self.missing
+            .retain(|(_, track, _)| tracked.live.contains(track));
         let (w, h) = (frame.width as f64, frame.height as f64);
         // Next frame looks for each hand where its points put it, as the
         // track the tracker just gave it.
@@ -165,6 +186,26 @@ impl Analyser for Hands {
     }
 }
 
+impl Hands {
+    /// The lost hand (if any) a newly found `hand` is: the nearest within
+    /// half the frame's width — a swipe crosses a fair part of the frame,
+    /// but a hand across the room is someone else's.
+    fn reclaim(&mut self, hand: &Hand, width: f64) -> Option<u64> {
+        let b = hand.bbox();
+        let (x, y) = ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0);
+        let (i, d) = self
+            .missing
+            .iter()
+            .enumerate()
+            .map(|(i, (roi, ..))| (i, (roi.cx - x).hypot(roi.cy - y)))
+            .min_by(|a, b| a.1.total_cmp(&b.1))?;
+        if d > width / 2.0 {
+            return None;
+        }
+        Some(self.missing.remove(i).1)
+    }
+}
+
 fn main() -> ExitCode {
     analyser::run(
         analyser::parse("basar-hands", 0.6, 15.0),
@@ -190,6 +231,7 @@ fn main() -> ExitCode {
                 camera: camera.clone(),
                 regions: Vec::new(),
                 seen: Vec::new(),
+                missing: Vec::new(),
                 last_search: None,
             })
         },

@@ -8,6 +8,54 @@ is a new entry.
 
 ---
 
+## 2026-12-04/05 — Phase C: gestures, swipes, and whose hand it is
+
+**Built**
+- `gesture.rs` + `basar-gestures`: held poses behind a wake pose, swipes,
+  ignore poses; the gestures folder re-read every second, so recording and
+  removing need no restart. `tools/gestures.py` records, removes, lists and
+  tests; `tools/gesture-listener.py` is the downstream example, with sounds.
+- `people.rs` + `basar-people` (AD-16): faces named from `people/`; a name
+  is held through doubtful fingerprints. `tools/people.py` enrols, removes,
+  lists, tests. The gestures node links each hand to the nearest face
+  within ~5 face widths and, with `--people registered`, arms only for a
+  registered person's right hand. The web view writes names on faces.
+- `basar-hands`: a hand the landmark model loses is reclaimed by the palm
+  detector within 1 s, near where it went, under the same track — a fast
+  swipe used to become a new track and disarm itself ("hand lost").
+- The faces node looks every frame while a face is followed and
+  fingerprints once a second (`--fingerprint-every`), on the server only.
+- `tools/up.sh [--check|--stop]` — the one way Basar starts now; nothing
+  autostarts at login or boot (the user's choice). It counts the nodes
+  from `robot.yml` and checks frames and events really flow.
+
+**Measured**
+- Side-on, the landmark model called the user's right hand "left" in 140
+  of 528 frames: hence a per-track vote, and matching a pose both ways round.
+- Over 30 min, 42 arms: 22 swipes, 16 "hand lost", 4 timeouts. Every
+  lost one vanished as the sweep began, low in the frame (y 0.8–0.96).
+- Later 17 arms, 6 of them timeouts with the hand still for the full 4 s:
+  a resting hand re-armed four times in 40 s at a 0.3 s hold. Hold back to
+  1 s, and `relaxed` + `fist` recorded as ignore poses (nearest
+  `open_palm`↔`relaxed` distance 0.57, the limit 0.35).
+- The user's face at the desk: 35–48 px, up to 63 px leaning in. Enrolled
+  with 17 fingerprints (self-similarity ≥ 0.54); recognised at 0.85, a face
+  on a phone screen at 0.16 (threshold 0.45).
+
+**Went wrong, and fixed**
+- The swipe recorder took the farthest point of its window, and after a
+  sweep the hand drops to the desk: "went different ways", "diagonally".
+  It now judges as the node does — the first moment far and straight
+  enough. Its live number showed the straight-line distance while the
+  verdict used the main axis ("1.9 palms" … "only 1.4").
+- A natural side-on wave was 1.3–1.4 palms; the swipe threshold 1.5 → 1.0.
+- Enrolment dropped faces under 40 px — most of the user's; now 32.
+- `people.py test` drew all faces on one line, which wrapped and left
+  copies behind; one line per face now.
+- After a reboot the dataflow failed twice ("no matching daemon for machine
+  id") before the daemons joined; the services only ran after login. Both
+  moot now that Basar starts by hand, in order, with `tools/up.sh`.
+
 ## 2026-12-03 — Phase B: hands
 
 **Built**
