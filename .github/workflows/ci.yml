@@ -43,7 +43,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
           # No pyproject or lock file: the package list lives in this file.
@@ -107,7 +107,7 @@ jobs:
       # link one node; thin fits a standard runner.
       - name: Release build (every node)
         run: cargo build --release
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
           cache-dependency-glob: .github/workflows/ci.yml
