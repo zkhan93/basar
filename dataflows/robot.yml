@@ -142,10 +142,11 @@ nodes:
     deploy: {machine: laptop, working_dir: /home/zeeshan/repos/basar/dataflows}
     path: ../crates/basar/target/release/basar-gestures
     # Right hands of registered people only (the user's choice, 2026-12-04/05),
-    # the wake pose held 1 s — change it here, restart with tools/up.sh.
+    # the wake pose held 0.75 s (1 s felt slow, 0.3 s armed on a resting
+    # hand, 2026-12-05) — change it here, restart with tools/up.sh.
     args: >-
       --camera ../cameras/pi-bot-imx708-wide.json --gestures ../gestures
-      --hand right --people registered --wake-hold 1.0
+      --hand right --people registered --wake-hold 0.75
     inputs:
       hands: {source: hands/event, queue_size: 1000}
       faces: {source: faces/event, queue_size: 1000}
