@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """The smallest downstream listener: react to Basar's gestures, with sound.
 
-    .venv/bin/python tools/gesture-listener.py [--endpoint tcp://192.168.1.103:5560] [--quiet]
+    .venv/bin/python tools/gesture-listener.py [--endpoint tcp://192.168.1.71:5571] [--quiet]
 
 Basar only says *which* gesture it saw; what it means is up to whoever
 listens (AD-2). This is the whole recipe a downstream system needs: subscribe
 to the ZeroMQ bridge, act on three event types. Copy it.
 
-Every message is two frames, the topic `event` and one JSON object
+Every message is two frames, the topic `basar.event` and one JSON object
 (protocol/README.md). The three that matter:
 
     {"type": "gesture_armed", "track": 25, "wake": "open_palm", "armed_s": 4.0, ...}
@@ -99,8 +99,9 @@ ACTIONS = {
 def main() -> None:
     global PLAYER
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    # The laptop runs the bridge (AD-15); on the laptop itself 127.0.0.1 works too.
-    p.add_argument("--endpoint", default="tcp://192.168.1.103:5560")
+    # The house broker on the NAS: wherever Basar runs, its events are there.
+    # tcp://127.0.0.1:5560 is the bridge itself, on the machine that runs it.
+    p.add_argument("--endpoint", default="tcp://192.168.1.71:5571")
     p.add_argument("--quiet", action="store_true", help="no sounds")
     args = p.parse_args()
     if args.quiet:
@@ -110,7 +111,7 @@ def main() -> None:
 
     sock = zmq.Context().socket(zmq.SUB)
     sock.connect(args.endpoint)
-    sock.setsockopt(zmq.SUBSCRIBE, b"event")
+    sock.setsockopt(zmq.SUBSCRIBE, b"basar.")
     print(f"listening on {args.endpoint} — wake, then a gesture (Ctrl-C to stop)")
     try:
         while True:

@@ -52,7 +52,8 @@ ANALYSER NODES — own turning pixels into facts, one node each
         │ event: one JSON object per message, one envelope (AD-8)
         ▼
 BRIDGE NODE — basar-zmq-bridge
-        │ the same JSON, byte for byte, on ZeroMQ :5560
+        │ the same JSON, byte for byte, topic basar.event: bound on :5560, and
+        │ connected to the house broker on the NAS (:5570 in, :5571 out)
         ▼
 CONSUMERS — own what the facts are for
   the robot's brain · fusion with Raneen · a display · basar-watch

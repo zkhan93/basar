@@ -141,7 +141,7 @@ def main() -> int:
     ctx = zmq.Context()
     sub = ctx.socket(zmq.SUB)
     sub.connect(args.endpoint)
-    sub.setsockopt(zmq.SUBSCRIBE, b"event")
+    sub.setsockopt(zmq.SUBSCRIBE, b"basar.")
     print(f"watching {args.endpoint} — Ctrl-C to stop\n")
 
     health = Health()

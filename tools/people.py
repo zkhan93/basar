@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Register, remove, list and check the people Basar knows (AD-16).
 
-    .venv/bin/python tools/people.py enrol <name> [--seconds 30]
+    .venv/bin/python tools/people.py enrol <name> [--seconds 30] [--add]
     .venv/bin/python tools/people.py list
+    .venv/bin/python tools/people.py samples <name>
+    .venv/bin/python tools/people.py remove-sample <name> <index>
     .venv/bin/python tools/people.py remove <name>
     .venv/bin/python tools/people.py test
 
@@ -14,8 +16,12 @@ only to registered people's hands.
 
 `enrol` watches for one face — the biggest in view — and collects its
 fingerprints for `--seconds` while you sit as you will when using the robot:
-look at the camera, turn your head a little, look at your desk. Not in git:
-these are your family's faces.
+look at the camera, turn your head a little, look at your desk. Each
+fingerprint is saved with the face it was taken from (`people/<name>/`,
+fetched from the web node, which alone gets the faces node's crops), so the
+samples can be looked at — in the web app, or `samples` lists the files —
+and a bad one removed. `--add` keeps the samples someone has and adds more.
+Not in git: these are your family's faces.
 
 `test` shows, live, each face in view: who the people node says it is, and
 how similar its fingerprints are to each registered person.
@@ -77,14 +83,46 @@ def cmd_enrol(args) -> int:
     # enrolments at once would each take whichever face was biggest.
     try:
         with Lock(PEOPLE, args.name, ".enrolling"):
-            poll = registry.zmq_poll(args.endpoint, b"event")
-            return registry.show(registry.enrol(poll, args.name, args.seconds))
+            poll = registry.zmq_poll(args.endpoint, b"basar.")
+            return registry.show(
+                registry.enrol(
+                    poll,
+                    args.name,
+                    args.seconds,
+                    crop=registry.http_crop(args.web),
+                    add=args.add,
+                )
+            )
     except Busy as e:
         raise SystemExit(str(e).replace("recording", "enrolling")) from None
 
 
+def cmd_samples(args) -> int:
+    rows = registry.person_samples(PEOPLE, args.name)
+    if rows is None:
+        print(f"no one called {args.name!r}")
+        return 1
+    for r in rows:
+        face = PEOPLE / args.name / r["crop"] if r["crop"] else f"{DIM}no face saved{RESET}"
+        print(f"  {r['index']:3}  {face}")
+    return 0
+
+
+def cmd_remove_sample(args) -> int:
+    left = registry.remove_sample(PEOPLE, args.name, args.index)
+    if left is None:
+        print(f"no sample {args.index} of {args.name!r}")
+        return 1
+    print(
+        f"removed sample {args.index} of {args.name!r}: {left} left"
+        if left
+        else f"that was {args.name!r}'s last sample: they are no longer registered"
+    )
+    return 0
+
+
 def cmd_test(args) -> int:
-    poll = registry.zmq_poll(args.endpoint, b"event")
+    poll = registry.zmq_poll(args.endpoint, b"basar.")
     people = {n: p.get("vectors", []) for n, p in load().items()}
     print(
         f"{BOLD}Who is in view{RESET} (Ctrl-C to stop): the people node's answer, and how "
@@ -144,14 +182,26 @@ def main() -> int:
     e = sub.add_parser("enrol")
     e.add_argument("name")
     e.add_argument("--seconds", type=float, default=30.0)
+    e.add_argument("--add", action="store_true", help="keep their samples and add these")
+    e.add_argument("--web", default="http://127.0.0.1:8095", help="where the faces' crops are")
     sub.add_parser("list")
+    sm = sub.add_parser("samples")
+    sm.add_argument("name")
+    rs = sub.add_parser("remove-sample")
+    rs.add_argument("name")
+    rs.add_argument("index", type=int)
     rm = sub.add_parser("remove")
     rm.add_argument("name")
     sub.add_parser("test")
     args = p.parse_args()
-    return {"enrol": cmd_enrol, "list": cmd_list, "remove": cmd_remove, "test": cmd_test}[args.cmd](
-        args
-    )
+    return {
+        "enrol": cmd_enrol,
+        "list": cmd_list,
+        "remove": cmd_remove,
+        "samples": cmd_samples,
+        "remove-sample": cmd_remove_sample,
+        "test": cmd_test,
+    }[args.cmd](args)
 
 
 if __name__ == "__main__":

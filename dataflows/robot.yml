@@ -78,10 +78,13 @@ nodes:
       --camera ../cameras/pi-bot-imx708-wide.json --models ../models
       --onnxruntime ../.venv/lib/python3.12/site-packages/onnxruntime/capi
       --threads 2 --look-on-motion --look-while-tracking --fingerprint-every 1
+      --crops
     inputs:
       frame: {source: decode/frame, queue_size: 1}
       motion: {source: motion/event, queue_size: 1000}
-    outputs: [event]
+    # crop: the face each fingerprint was taken from, for the web node only —
+    # so a person's enrolled samples can be seen (AD-2: pixels stay off ZeroMQ).
+    outputs: [event, crop]
     restart_policy: on-failure
     max_restarts: 5
 
@@ -168,8 +171,9 @@ nodes:
   - id: bridge
     deploy: {machine: laptop, working_dir: /home/zeeshan/repos/basar/dataflows}
     path: ../crates/basar/target/release/basar-zmq-bridge
-    # Every interface: facts only, no pixels (AD-2).
-    args: --endpoint tcp://*:5560
+    # Every interface: facts only, no pixels (AD-2). And to the house broker
+    # on the NAS, where every other consumer subscribes (topic basar.event).
+    args: --endpoint tcp://*:5560 --upstream tcp://192.168.1.71:5570
     inputs:
       camera: {source: camera/event, queue_size: 1000}
       decode: {source: decode/event, queue_size: 1000}
@@ -203,3 +207,5 @@ nodes:
       gestures: {source: gestures/event, queue_size: 1000}
       people: {source: people/event, queue_size: 1000}
       attention: {source: attention/event, queue_size: 1000}
+      # ~1 a second per face, 37 KB each: room for a burst, unlike a frame.
+      crop: {source: faces/crop, queue_size: 100}

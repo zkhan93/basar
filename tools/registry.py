@@ -25,7 +25,9 @@ import json
 import math
 import os
 import re
+import shutil
 import time
+import urllib.request
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -79,7 +81,7 @@ def events(poll: Poll, until: float, quiet_s: float) -> Iterator[dict | None]:
         yield poll(quiet_s)
 
 
-def zmq_poll(endpoint: str, topic: bytes = b"") -> Poll:
+def zmq_poll(endpoint: str, topic: bytes = b"basar.") -> Poll:
     """A `poll` reading the bridge's events from ZeroMQ, for the tools."""
     import zmq  # here: the web node reads its events from the dataflow instead
 
@@ -142,11 +144,14 @@ def write(folder: Path, name: str, doc: dict, indent: int | None = None) -> None
 
 def remove(folder: Path, name: str) -> bool:
     """False if there was no such file. The name is checked first: it
-    arrives from the web too, and `../x` must not reach outside the folder."""
+    arrives from the web too, and `../x` must not reach outside the folder.
+    A person's face crops (`people/<name>/`) go with them."""
     path = folder / f"{name}.json"
     if not valid_name(name) or not path.exists():
         return False
     path.unlink()
+    if (folder / name).is_dir():
+        shutil.rmtree(folder / name)
     return True
 
 
@@ -544,9 +549,80 @@ def person_rows(folder: Path = PEOPLE) -> list[dict]:
     """The registered people as the web lists them: names and counts, never
     the fingerprints themselves (AD-16: they stay in this folder)."""
     return [
-        {"name": n, "fingerprints": len(p.get("vectors", [])), "enrolled": p.get("enrolled")}
+        {
+            "name": n,
+            "fingerprints": len(p.get("vectors", [])),
+            "crops": sum(1 for c in p.get("crops", []) if c),
+            "enrolled": p.get("enrolled"),
+        }
         for n, p in load(folder).items()
     ]
+
+
+# A person's samples: `vectors[i]` is a fingerprint, `crops[i]` the file in
+# `people/<name>/` holding the face it was taken from — or null, for samples
+# enrolled before crops existed (2026-12-05) or whose face was not to hand.
+# Two lists side by side, not a list of objects, so `people.rs`, which reads
+# only `vectors`, needed no change.
+
+
+def person_samples(folder: Path, name: str) -> list[dict] | None:
+    """Each sample's index and face file (or None); None if no such person."""
+    if not valid_name(name) or not (folder / f"{name}.json").exists():
+        return None
+    p = json.loads((folder / f"{name}.json").read_text())
+    crops = p.get("crops", [])
+    return [
+        {"index": i, "crop": crops[i] if i < len(crops) else None}
+        for i in range(len(p.get("vectors", [])))
+    ]
+
+
+def crop_file(folder: Path, name: str, file: str) -> Path | None:
+    """A person's face crop, if it is one: nothing outside their folder."""
+    if not valid_name(name) or not re.fullmatch(r"[0-9a-z_-]+\.jpg", file):
+        return None
+    path = folder / name / file
+    return path if path.is_file() else None
+
+
+def remove_sample(folder: Path, name: str, index: int) -> int | None:
+    """Removes one sample — a blink, someone else's face — and its crop.
+    Returns how many are left (removing the last removes the person), or
+    None if there is no such person or sample."""
+    if not valid_name(name) or not (folder / f"{name}.json").exists():
+        return None
+    p = json.loads((folder / f"{name}.json").read_text())
+    vectors, crops = p.get("vectors", []), p.get("crops", [])
+    if not 0 <= index < len(vectors):
+        return None
+    crops += [None] * (len(vectors) - len(crops))
+    vectors.pop(index)
+    gone = crops.pop(index)
+    if gone and (path := crop_file(folder, name, gone)):
+        path.unlink()
+    if not vectors:
+        remove(folder, name)
+        return 0
+    write(folder, name, {**p, "vectors": vectors, "crops": crops})
+    return len(vectors)
+
+
+def http_crop(web: str = "http://127.0.0.1:8095") -> Callable[[int, int], bytes | None]:
+    """The face behind a fingerprint, from the web node (the faces node's
+    `crop` reaches only it: pixels stay off ZeroMQ, AD-2). For the command
+    line; the web node looks in its own memory instead."""
+
+    def crop(track: int, captured_ns: int) -> bytes | None:
+        try:
+            with urllib.request.urlopen(
+                f"{web}/api/crops/{track}/{captured_ns}.jpg", timeout=2
+            ) as r:
+                return r.read()
+        except OSError:
+            return None
+
+    return crop
 
 
 def similarities(people: dict[str, list], vector: list[float]) -> list[tuple[float, str]]:
@@ -558,24 +634,38 @@ def similarities(people: dict[str, list], vector: list[float]) -> list[tuple[flo
 
 
 def enrol(
-    poll: Poll, name: str, seconds: float = 30.0, folder: Path = PEOPLE, c=COLOUR
+    poll: Poll,
+    name: str,
+    seconds: float = 30.0,
+    folder: Path = PEOPLE,
+    c=COLOUR,
+    crop: Callable[[int, int], bytes | None] | None = None,
+    add: bool = False,
 ) -> Progress:
-    """Collects one face's fingerprints for `seconds`: the biggest in view."""
+    """Collects one face's fingerprints for `seconds`: the biggest in view.
+    `crop` finds the face each was taken from, saved beside it; `add` keeps
+    the person's samples and adds these, to improve an enrolment."""
+    before = load(folder).get(name) if add else None
+    if add and not before:
+        yield step("failed", f"{c.RED}no one called {name!r} to add to — enrol them first{c.RESET}")
+        return
     yield step(
         "start",
-        f"\n{c.BOLD}Enrolling {name!r}{c.RESET}: {seconds:g} s of your face.\n"
+        f"\n{c.BOLD}{'Adding to' if add else 'Enrolling'} {name!r}{c.RESET}: "
+        f"{seconds:g} s of your face.\n"
         "Sit where you will be when you use it. Look at the camera, turn your head a "
         "little, look at your desk — the way it will see you.\n",
         seconds=seconds,
     )
     # Wait for a face, then follow the biggest one's track.
-    track, vectors, sizes = None, [], []
+    track, vectors, sizes, seen = None, [], [], []
     yield step("waiting", f"{c.DIM}waiting for a face…{c.RESET}", live=True)
     for e in events(poll, float("inf"), 0.2):
         if e and e.get("type") == "fingerprint" and e["face_px"] >= MIN_FACE_PX:
             track = e["track"]
             vectors.append(e["vector"])
             sizes.append(e["face_px"])
+            seen.append((e["track"], e.get("captured_ns", 0)))
             break
         # A step on quiet too, though the terminal shows nothing new: the
         # web node checks for a cancel between steps.
@@ -594,6 +684,7 @@ def enrol(
             track, seen_at = e["track"], time.time()
             vectors.append(e["vector"])
             sizes.append(e["face_px"])
+            seen.append((e["track"], e.get("captured_ns", 0)))
         left = end - time.time()
         yield step(
             "recording",
@@ -610,9 +701,13 @@ def enrol(
             f"second (robot.yml --fingerprint-every 1), and your face in view? Again.{c.RESET}",
         )
         return
-    # Drop fingerprints unlike the rest — another face that crept in.
-    centre = max(vectors, key=lambda v: sum(cosine(v, w) for w in vectors))
-    kept = [v for v in vectors if cosine(v, centre) >= PERSON_THRESHOLD]
+    # Drop fingerprints unlike the rest — another face that crept in. When
+    # adding, "the rest" includes the samples the person already has.
+    old_vectors = before.get("vectors", []) if before else []
+    pool = vectors + old_vectors
+    centre = max(pool, key=lambda v: sum(cosine(v, w) for w in pool))
+    keep = [i for i, v in enumerate(vectors) if cosine(v, centre) >= PERSON_THRESHOLD]
+    kept = [vectors[i] for i in keep]
     if len(kept) < len(vectors):
         yield step(
             "dropped",
@@ -629,23 +724,51 @@ def enrol(
                 f"(similarity {best:.2f}) — the two may be confused.{c.RESET}",
                 like=other,
             )
-    replaced = (folder / f"{name}.json").exists()
+    replaced = (folder / f"{name}.json").exists() and not add
+    if replaced and (folder / name).is_dir():
+        shutil.rmtree(folder / name)  # the old samples' faces go with them
+    files = save_crops(folder, name, [seen[i] for i in keep], crop)
+    old_crops = before.get("crops", []) if before else []
+    old_crops = old_crops + [None] * (len(old_vectors) - len(old_crops))
     write(
         folder,
         name,
         {
             "name": name,
             "model": "sface-2021dec",
-            "enrolled": time.strftime("%Y-%m-%d %H:%M"),
-            "vectors": kept,
+            "enrolled": (before or {}).get("enrolled") or time.strftime("%Y-%m-%d %H:%M"),
+            "updated": time.strftime("%Y-%m-%d %H:%M"),
+            "vectors": old_vectors + kept,
+            "crops": old_crops + files,
         },
     )
+    faces = sum(1 for f in files if f)
+    verb = "Added to" if add else "Replaced" if replaced else "Registered"
     yield step(
         "done",
-        f"{c.GREEN}{c.BOLD}{'Replaced' if replaced else 'Registered'} {name!r}{c.RESET} "
-        f"({len(kept)} fingerprints). Check it: tools/people.py test",
+        f"{c.GREEN}{c.BOLD}{verb} {name!r}{c.RESET} ({len(kept)} fingerprints"
+        + (f", {len(old_vectors) + len(kept)} in all" if add else "")
+        + f"; {faces} with their face). Check it: tools/people.py test",
         replaced=replaced,
     )
+
+
+def save_crops(
+    folder: Path, name: str, seen: list[tuple[int, int]], crop: Callable | None
+) -> list[str | None]:
+    """Each sample's face, as `people/<name>/<captured_ns>.jpg`; None where
+    the face was not to hand (no web node, or it had moved on)."""
+    files: list[str | None] = []
+    for track, captured_ns in seen:
+        data = crop(track, captured_ns) if crop else None
+        if not data:
+            files.append(None)
+            continue
+        (folder / name).mkdir(parents=True, exist_ok=True)
+        file = f"{captured_ns}.jpg"
+        (folder / name / file).write_bytes(data)
+        files.append(file)
+    return files
 
 
 def show(progress: Progress) -> int:

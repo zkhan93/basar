@@ -6,8 +6,11 @@ and the stream, so one process does it all (`nodes/webwatch.py`).
     POST   /api/gestures              {name, kind: pose|swipe, role, takes, direction}
     DELETE /api/gestures/<name>
     GET    /api/people                names and counts, never the fingerprints
-    POST   /api/people                {name, seconds}: enrol
+    POST   /api/people                {name, seconds, add}: enrol, or add samples
     DELETE /api/people/<name>
+    GET    /api/people/<name>/samples each sample's index and face crop (or null)
+    GET    /api/people/<name>/crops/<file>.jpg
+    DELETE /api/people/<name>/samples/<index>
     GET    /api/job                   the recording now, or the last one
     POST   /api/job/cancel
     GET    /api/gestures/live         SSE: each hand's nearest gesture, and the node's decisions
@@ -98,6 +101,7 @@ class Api:
         gestures: Path = registry.GESTURES,
         people: Path = registry.PEOPLE,
         names: Callable[[], dict] = dict,
+        crop: Callable[[int, int], bytes | None] | None = None,
     ):
         self.taps = taps
         self.broadcast = broadcast
@@ -106,6 +110,9 @@ class Api:
         # Faces track → who, as the viewer already knows it: the people node
         # names a track once, so a live view opened later would never hear it.
         self.names = names
+        # The face behind a fingerprint, from the web node's memory of the
+        # faces node's `crop` output: saved beside each enrolled sample.
+        self.crop = crop
         self.lock = threading.Lock()
         self.job: dict | None = None
         self.cancel = threading.Event()
@@ -128,7 +135,21 @@ class Api:
             }
         if path == "/api/job":
             return {"job": self.public()}
+        if path.startswith("/api/people/") and path.endswith("/samples"):
+            name = path[len("/api/people/") : -len("/samples")]
+            rows = registry.person_samples(self.people, name)
+            if rows is None:
+                raise Problem(404, f"no person called {name!r}")
+            for r in rows:
+                r["crop"] = f"/api/people/{name}/crops/{r['crop']}" if r["crop"] else None
+            return {"name": name, "samples": rows}
         raise Problem(404, "no such thing")
+
+    def person_crop(self, path: str) -> bytes | None:
+        """/api/people/<name>/crops/<file>.jpg — a sample's face, if it is one."""
+        name, _, file = path[len("/api/people/") :].partition("/crops/")
+        found = registry.crop_file(self.people, name, file)
+        return found.read_bytes() if found else None
 
     def post(self, path: str, body: dict) -> dict:
         if path == "/api/gestures":
@@ -138,12 +159,17 @@ class Api:
             seconds = float(body.get("seconds") or 30)
             if not 5 <= seconds <= 120:
                 raise Problem(400, "between 5 and 120 seconds")
+            add = bool(body.get("add"))
+            if add and registry.person_samples(self.people, name) is None:
+                raise Problem(404, f"no person called {name!r} to add to")
             lock = Lock(self.people, name, ".enrolling")
             return self.start(
                 "enrol",
                 name,
                 lock,
-                lambda poll: registry.enrol(poll, name, seconds, self.people, PLAIN),
+                lambda poll: registry.enrol(
+                    poll, name, seconds, self.people, PLAIN, crop=self.crop, add=add
+                ),
             )
         if path == "/api/job/cancel":
             self.cancel.set()
@@ -151,6 +177,14 @@ class Api:
         raise Problem(404, "no such thing")
 
     def delete(self, path: str) -> dict:
+        if path.startswith("/api/people/") and "/samples/" in path:
+            name, _, index = path[len("/api/people/") :].partition("/samples/")
+            if self.job and self.job["state"] == "running" and self.job["name"] == name:
+                raise Problem(409, f"{name!r} is being enrolled: wait for it to finish")
+            left = registry.remove_sample(self.people, name, int(index) if index.isdigit() else -1)
+            if left is None:
+                raise Problem(404, f"no sample {index} of {name!r}")
+            return {"removed": int(index), "left": left}
         for prefix, folder, what in (
             ("/api/gestures/", self.gestures, "gesture"),
             ("/api/people/", self.people, "person"),

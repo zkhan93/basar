@@ -37,6 +37,9 @@ pub struct Args {
     /// `--fingerprint-every`: seconds between a face track's fingerprints
     /// (faces).
     pub fingerprint_every: f64,
+    /// `--crops`: send each fingerprinted face on the `crop` output (faces);
+    /// off unless the dataflow declares that output.
+    pub crops: bool,
 }
 
 /// What one analysed frame's tracking came to, for [`Analyser::after`].
@@ -59,6 +62,23 @@ pub trait Analyser {
     fn after(&mut self, _frame: &Frame, _tracked: &Tracked) -> Vec<Event> {
         Vec::new()
     }
+    /// Small images to send on outputs of their own, after `after` (faces:
+    /// the straightened face each fingerprint was taken from). Never a
+    /// stream, and never onto ZeroMQ: only the web node reads them (AD-2).
+    fn images(&mut self) -> Vec<Image> {
+        Vec::new()
+    }
+}
+
+/// One image for [`Analyser::images`]: RGB24, sent with its track and frame.
+#[allow(dead_code)] // compiled into every analyser; only faces makes them
+pub struct Image {
+    pub output: &'static str,
+    pub track: u64,
+    pub captured_ns: u64,
+    pub width: u16,
+    pub height: u16,
+    pub rgb: Vec<u8>,
 }
 
 pub fn parse(name: &'static str, threshold: f32, max_fps: f64) -> Result<Args, String> {
@@ -75,6 +95,7 @@ pub fn parse(name: &'static str, threshold: f32, max_fps: f64) -> Result<Args, S
         detect_scale: 1.0,
         follow: false,
         fingerprint_every: 5.0,
+        crops: false,
     };
     while let Some(flag) = it.next() {
         let mut value = || it.next().ok_or_else(|| format!("{flag} needs a value"));
@@ -86,6 +107,7 @@ pub fn parse(name: &'static str, threshold: f32, max_fps: f64) -> Result<Args, S
             "--threshold" => a.threshold = value()?.parse().map_err(|_| "--threshold: a number")?,
             "--look-on-motion" => a.gated = true,
             "--look-while-tracking" => a.follow = true,
+            "--crops" => a.crops = true,
             "--fingerprint-every" => {
                 a.fingerprint_every = value()?
                     .parse()
@@ -201,6 +223,16 @@ pub fn run<A: Analyser>(
                 out.extend(analyser.after(&frame, &tracked));
                 for e in &out {
                     events.publish(e);
+                }
+                for img in analyser.images() {
+                    if let Err(e) = node::send_image(
+                        &mut events.node,
+                        img.output,
+                        (img.width, img.height, img.track, img.captured_ns),
+                        img.rgb,
+                    ) {
+                        eprintln!("{}: {e}", args.name);
+                    }
                 }
                 if out.iter().any(|e| !matches!(e, Event::Disappeared { .. })) {
                     stats.latency(frame.captured_ns);

@@ -2,20 +2,32 @@
 //!
 //! ```text
 //! inputs:  any number of `event` outputs (motion/event, …)
-//! args:    [--endpoint tcp://127.0.0.1:5560] [--stdout]   (env BASAR_ZMQ_PUB)
+//! args:    [--endpoint tcp://127.0.0.1:5560] [--upstream tcp://host:port]…
+//!          [--topic basar.event] [--stdout]   (env BASAR_ZMQ_PUB)
 //! ```
 //!
-//! Publishes each event on topic `event`, byte for byte as the node wrote it
-//! (protocol/README.md §4). It is how Raneen-style consumers — and
+//! Publishes each event on topic `basar.event`, byte for byte as the node
+//! wrote it (protocol/README.md §4). It is how Raneen-style consumers — and
 //! `tools/basar-watch.py` — hear Basar without being dora nodes. It adds
 //! nothing and changes nothing.
+//!
+//! One socket, two ways in: it *binds* `--endpoint`, for tools on this
+//! machine, and *connects* to each `--upstream` — the house broker's
+//! publisher side (khancave `zmq-broker`, `tcp://192.168.1.71:5570`), where
+//! every other consumer finds it without knowing which machine runs Basar
+//! (the user's choice, 2026-12-05). A ZeroMQ socket may do both at once; a
+//! broker that is down costs nothing — the connect retries in the
+//! background and the local endpoint carries on. The topic was `event`;
+//! on a shared broker other publishers say `event` too, so it is namespaced.
 
 use std::process::ExitCode;
 
 use dora_node_api::{DoraNode, Event as Dora};
 
 const DEFAULT_ENDPOINT: &str = "tcp://127.0.0.1:5560";
-const USAGE: &str = "basar-zmq-bridge [--endpoint <zmq endpoint>] [--stdout]  (run by dora)";
+const DEFAULT_TOPIC: &str = "basar.event";
+const USAGE: &str = "basar-zmq-bridge [--endpoint <zmq endpoint>] [--upstream <endpoint>]... \
+[--topic basar.event] [--stdout]  (run by dora)";
 
 fn main() -> ExitCode {
     let mut endpoint = std::env::var("BASAR_ZMQ_PUB")
@@ -23,10 +35,14 @@ fn main() -> ExitCode {
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| DEFAULT_ENDPOINT.into());
     let mut stdout = false;
+    let mut upstream: Vec<String> = Vec::new();
+    let mut topic = DEFAULT_TOPIC.to_string();
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
         match (flag.as_str(), args.next()) {
             ("--endpoint", Some(value)) => endpoint = value,
+            ("--upstream", Some(value)) => upstream.push(value),
+            ("--topic", Some(value)) => topic = value,
             ("--stdout", next) => {
                 stdout = true;
                 if let Some(extra) = next {
@@ -54,6 +70,13 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    for up in &upstream {
+        // Only a malformed address fails here; an unreachable broker does not.
+        if let Err(e) = socket.connect(up) {
+            eprintln!("basar-zmq-bridge: cannot connect to {up}: {e}");
+            return ExitCode::from(2);
+        }
+    }
     let (_dora, mut inputs) = match DoraNode::init_from_env() {
         Ok(pair) => pair,
         Err(e) => {
@@ -61,7 +84,7 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    eprintln!("basar-zmq-bridge: publishing on {endpoint}");
+    eprintln!("basar-zmq-bridge: publishing {topic:?} on {endpoint}, and to {upstream:?}");
 
     let mut warned = false;
     while let Some(event) = inputs.recv() {
@@ -76,7 +99,7 @@ fn main() -> ExitCode {
                 }
                 // DONTWAIT: a stalled subscriber must not stall the dataflow.
                 if let Err(e) =
-                    socket.send_multipart([&b"event"[..], json.as_bytes()], zmq::DONTWAIT)
+                    socket.send_multipart([topic.as_bytes(), json.as_bytes()], zmq::DONTWAIT)
                 {
                     if !warned {
                         eprintln!(

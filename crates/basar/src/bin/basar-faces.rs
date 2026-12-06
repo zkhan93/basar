@@ -5,9 +5,11 @@
 //!          motion   (optional: motion/event, with --look-on-motion)
 //! outputs: event    ready · appeared · moved · disappeared (label "face")
 //!                   · fingerprint · health · error · bye
+//!          crop     (with --crops) the 112×112 straightened face each
+//!                   fingerprint was taken from, rgb8, with track and captured_ns
 //! args:    --camera <camera.json> --onnxruntime <libonnxruntime.so or its dir>
 //!          [--models ../models] [--threads 1] [--threshold 0.6] [--look-on-motion]
-//!          [--max-fps 3] [--detect-scale 1.0] [--fingerprint-every 5]
+//!          [--max-fps 3] [--detect-scale 1.0] [--fingerprint-every 5] [--crops]
 //!
 //! `--detect-scale 0.5` detects on a half-size copy (4× cheaper; faces under
 //! ~20 px at full size are missed) and fingerprints from the full frame.
@@ -31,7 +33,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use analyser::{Analyser, Tracked};
+use analyser::{Analyser, Image, Tracked};
 use basar::event::Event;
 use basar::frame::Frame;
 use basar::imgops;
@@ -39,7 +41,7 @@ use basar::models::{Face, Runtime, SFace, YuNet};
 use basar::track::Detection;
 
 const USAGE: &str = "basar-faces --camera <camera.json> --onnxruntime <path> [--models dir] \
-[--threads 1] [--threshold 0.6] [--look-on-motion] [--max-fps n] [--fingerprint-every s]";
+[--threads 1] [--threshold 0.6] [--look-on-motion] [--max-fps n] [--fingerprint-every s] [--crops]";
 
 struct Faces {
     _runtime: Runtime,
@@ -51,6 +53,11 @@ struct Faces {
     scale: f64,
     last_fingerprint: HashMap<u64, Instant>,
     refingerprint: Duration,
+    /// `--crops`: the faces fingerprinted this frame, for the `crop` output.
+    /// The very image the fingerprint saw, so a person's enrolled samples
+    /// can be looked at — and a bad one (a blink, someone else) removed
+    /// (the user, 2026-12-05; protocol §3.5 had planned crops).
+    crops: Option<Vec<Image>>,
 }
 
 impl Analyser for Faces {
@@ -101,17 +108,31 @@ impl Analyser for Faces {
         let now = Instant::now();
         let mut out = Vec::new();
         for (face, &track) in self.seen.iter().zip(tracks) {
+            // Due when it appeared, when it is time again — or when there is
+            // no record of it: forgetting a face missed for one frame used to
+            // leave it never fingerprinted again (`is_some_and` on a missing
+            // entry), so a face that stayed in view stayed unnamed (2026-12-05).
             let due = appeared.contains(&track)
                 || self
                     .last_fingerprint
                     .get(&track)
-                    .is_some_and(|t| now.duration_since(*t) >= self.refingerprint);
+                    .is_none_or(|t| now.duration_since(*t) >= self.refingerprint);
             if !due {
                 continue;
             }
             match self.embedder.embed(frame.pixels, w, h, face) {
                 Ok(vector) => {
                     self.last_fingerprint.insert(track, now);
+                    if let Some(crops) = &mut self.crops {
+                        crops.push(Image {
+                            output: "crop",
+                            track,
+                            captured_ns: frame.captured_ns,
+                            width: 112,
+                            height: 112,
+                            rgb: SFace::align(frame.pixels, w, h, face),
+                        });
+                    }
                     out.push(Event::Fingerprint {
                         captured_ns: frame.captured_ns,
                         track,
@@ -123,10 +144,16 @@ impl Analyser for Faces {
                 Err(e) => eprintln!("basar-faces: fingerprint failed: {e}"),
             }
         }
-        // Forget tracks that no longer exist, so the map does not grow.
+        // Forget tracks that no longer exist, so the map does not grow — by
+        // the tracker's count, not this frame's detections: a face missed
+        // for a frame still exists.
         self.last_fingerprint
-            .retain(|t, _| tracks.contains(t) || appeared.contains(t));
+            .retain(|t, _| tracked.live.contains(t) || tracks.contains(t));
         out
+    }
+
+    fn images(&mut self) -> Vec<Image> {
+        self.crops.as_mut().map(std::mem::take).unwrap_or_default()
     }
 }
 
@@ -152,6 +179,7 @@ fn main() -> ExitCode {
                 scale: args.detect_scale,
                 last_fingerprint: HashMap::new(),
                 refingerprint: Duration::from_secs_f64(args.fingerprint_every),
+                crops: args.crops.then(Vec::new),
             })
         },
     )

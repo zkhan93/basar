@@ -70,6 +70,27 @@ pub fn send_encoded(
         .map_err(|e| format!("could not send a frame: {e}"))
 }
 
+/// A small image on an output of its own — a face crop — with the track and
+/// frame it belongs to, so a reader can match it to the event about it.
+pub fn send_image(
+    node: &mut DoraNode,
+    output: &str,
+    (width, height, track, captured_ns): (u16, u16, u64, u64),
+    rgb: Vec<u8>,
+) -> Result<(), String> {
+    let mut params = MetadataParameters::default();
+    params.insert(
+        "encoding".into(),
+        Parameter::String(crate::frame::ENCODING.into()),
+    );
+    params.insert("width".into(), Parameter::Integer(width as i64));
+    params.insert("height".into(), Parameter::Integer(height as i64));
+    params.insert("track".into(), Parameter::Integer(track as i64));
+    params.insert("captured_ns".into(), Parameter::Integer(captured_ns as i64));
+    node.send_output(DataId::from(output.to_owned()), params, rgb)
+        .map_err(|e| format!("could not send an image: {e}"))
+}
+
 /// A node's `event` output: encodes with the envelope and sends one JSON
 /// object per message (§3).
 pub struct Events {

@@ -90,9 +90,15 @@ def test_the_command_lines_lock_refuses_a_web_recording(api):
     assert api.get("/api/gestures")["recording"] is None
 
 
-def fingerprints(track=1, n=40):
+def fingerprints(track=1, n=40, start=0):
     for i in range(n):
-        yield {"type": "fingerprint", "track": track, "face_px": 50, "vector": [1.0, 0.1 * (i % 3)]}
+        yield {
+            "type": "fingerprint",
+            "track": track,
+            "captured_ns": 1_000 + start + i,
+            "face_px": 50,
+            "vector": [1.0, 0.1 * (i % 3)],
+        }
 
 
 def test_a_web_enrolment_runs_on_the_taps_and_can_be_cancelled(api, monkeypatch):
@@ -122,6 +128,35 @@ def test_enrolment_keeps_one_face_and_lists_counts_not_fingerprints(tmp_path):
     assert any(s["live"] for s in steps)
     [row] = registry.person_rows(folder)
     assert row["name"] == "ada" and row["fingerprints"] > 5 and "vectors" not in row
+
+
+def test_each_sample_keeps_its_face_and_can_be_removed_or_added_to(tmp_path):
+    folder = tmp_path / "people"
+    faces = {}
+
+    def crop(track, captured_ns):  # the web node's memory of the faces node's crops
+        return faces.setdefault((track, captured_ns), f"jpeg {captured_ns}".encode())
+
+    events = fingerprints()
+    steps = list(registry.enrol(lambda _t: next(events, None), "ada", 0.3, folder, crop=crop))
+    assert steps[-1]["stage"] == "done"
+    samples = registry.person_samples(folder, "ada")
+    n = len(samples)
+    assert n > 5 and all(s["crop"] for s in samples)
+    first = registry.crop_file(folder, "ada", samples[0]["crop"])
+    assert first and first.read_bytes().startswith(b"jpeg")
+    assert registry.crop_file(folder, "ada", "../ada.json") is None  # nothing outside
+
+    assert registry.remove_sample(folder, "ada", 0) == n - 1
+    assert not first.exists(), "a removed sample's face goes with it"
+    assert registry.remove_sample(folder, "ada", 99) is None
+
+    events = fingerprints(start=100)
+    list(registry.enrol(lambda _t: next(events, None), "ada", 0.3, folder, crop=crop, add=True))
+    assert len(registry.person_samples(folder, "ada")) > n - 1, "added to, not replaced"
+
+    registry.remove(folder, "ada")
+    assert not (folder / "ada").exists(), "the faces go with the person"
 
 
 def test_the_built_app_is_served_and_nothing_outside_it(tmp_path):

@@ -64,8 +64,10 @@ camera node (`~/basar`, `basar-daemon.service`, sending JPEG); the laptop
 runs the coordinator, a daemon and the dataflow as user services
 (`systemd/laptop/`, installed by `tools/install-server.sh`) and every other
 node, from this repo — so a rebuild here is what runs next. Web view at
-http://192.168.1.103:8095, events on `tcp://192.168.1.103:5560` (the
-laptop; `pi-bot` is an ssh alias, not a name ZeroMQ can resolve). When the
+http://192.168.1.103:8095, events on topic `basar.event` at
+`tcp://192.168.1.103:5560` (the laptop; `pi-bot` is an ssh alias, not a name
+ZeroMQ can resolve) and, for every other consumer, on the house broker on the
+NAS: subscribe at `tcp://192.168.1.71:5571` (khancave `zmq-broker`). When the
 laptop is off the robot is blind, by the user's choice. The old
 everything-on-the-Pi layout (`pi-bot.yml`, `basar.service`) is
 `tools/deploy-pi.sh --standalone`. What is being built next is

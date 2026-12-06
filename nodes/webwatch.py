@@ -38,7 +38,7 @@ import queue
 import sys
 import threading
 import time
-from collections import deque
+from collections import OrderedDict, deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -226,6 +226,9 @@ def jpeg(img: Image.Image, quality: int = 75) -> bytes:
 # ── the state shared by the dora loop and the web server ───────────────────
 
 
+CROPS_KEPT = 300
+
+
 class Watch:
     def __init__(self, history: int, motion: str):
         self.lock = threading.Condition()
@@ -245,8 +248,23 @@ class Watch:
         self.clients: list[queue.Queue] = []
         self.live_cache: tuple[int, bytes] | None = None
         self.taps = Taps()  # every event, for a recording or a live view (webapi)
+        # (faces track, captured_ns) → JPEG of the face its fingerprint was
+        # taken from (the faces node's `crop`): an enrolment saves each
+        # sample's face beside its fingerprint. ~5 minutes at a face a second.
+        self.crops: OrderedDict[tuple[int, int], bytes] = OrderedDict()
 
     # -- from dora --------------------------------------------------------
+    def on_crop(self, track: int, captured_ns: int, image: np.ndarray) -> None:
+        data = jpeg(Image.fromarray(image), quality=90)
+        with self.lock:
+            self.crops[(track, captured_ns)] = data
+            while len(self.crops) > CROPS_KEPT:
+                self.crops.popitem(last=False)
+
+    def crop(self, track: int, captured_ns: int) -> bytes | None:
+        with self.lock:
+            return self.crops.get((track, captured_ns))
+
     def on_frame(self, seq: int, captured_ns: int, image: np.ndarray) -> None:
         with self.lock:
             self.frame = (seq, captured_ns, image)
@@ -385,6 +403,18 @@ def make_handler(watch: Watch, fps: float, api: Api):
                 self.stream()
             elif path == "/events":
                 self.events()
+            elif path.startswith("/api/crops/"):
+                # /api/crops/<track>/<captured_ns>.jpg — tools/people.py asks
+                # for the face behind each fingerprint it enrols.
+                try:
+                    track, ns = path[len("/api/crops/") :].removesuffix(".jpg").split("/")
+                    data = watch.crop(int(track), int(ns))
+                except ValueError:
+                    data = None
+                self.send(*((200, "image/jpeg", data) if data else (404, "text/plain", b"gone")))
+            elif path.startswith("/api/people/") and "/crops/" in path:
+                found = api.person_crop(path)
+                self.send(*((200, "image/jpeg", found) if found else (404, "text/plain", b"gone")))
             elif path.startswith("/thumb/"):
                 with watch.lock:
                     data = watch.thumbs.get(int(path[7:].split(".")[0] or 0))
@@ -545,7 +575,7 @@ def main() -> int:
     from dora import Node  # here, so the pure parts import without dora
 
     watch = Watch(args.history, args.motion)
-    api = Api(watch.taps, watch.broadcast, names=lambda: watch_names(watch))
+    api = Api(watch.taps, watch.broadcast, names=lambda: watch_names(watch), crop=watch.crop)
     server = ThreadingHTTPServer((args.host, args.port), make_handler(watch, args.fps, api))
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -569,6 +599,14 @@ def main() -> int:
         if event["type"] != "INPUT":
             continue
         meta = event["metadata"]
+        if event["id"] == "crop":
+            try:
+                face = event["value"].to_numpy(zero_copy_only=False)
+                face = face.reshape(meta["height"], meta["width"], 3).copy()
+                watch.on_crop(meta["track"], meta["captured_ns"], face)
+            except (KeyError, ValueError) as e:
+                print(f"webwatch: skipping a face crop: {e}", file=sys.stderr)
+            continue
         if event["id"] == "frame":
             try:
                 image = event["value"].to_numpy(zero_copy_only=False)

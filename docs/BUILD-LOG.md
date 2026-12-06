@@ -56,6 +56,33 @@ is a new entry.
 
 ---
 
+## 2026-12-05 — On the house broker; each person's samples with their faces
+
+**Built**
+- The bridge publishes on topic `basar.event` (was `event`) and, besides
+  binding :5560, connects the same socket to the house broker on the NAS
+  (khancave `zmq-broker`, `tcp://192.168.1.71:5570`): any consumer
+  subscribes at `:5571` without knowing which machine runs Basar. Checked:
+  156 events in 6 s arrived through the NAS, all `basar.event`. The tools,
+  the listener and kvm-switch (khancave 10e567f, which also chirps on arm)
+  subscribe to the prefix `basar.`.
+- `--crops`: the faces node sends the 112×112 straightened face each
+  fingerprint was taken from, on its own output, to the web node only
+  (AD-2); the web node keeps ~300 and serves them. An enrolment saves each
+  sample's face as `people/<name>/<captured_ns>.jpg`. The web People page
+  shows them; a bad one is removed (`DELETE …/samples/<i>`, or
+  `tools/people.py remove-sample`), and "Add more" (`enrol --add`) adds
+  samples instead of replacing them.
+
+**Went wrong, and fixed**
+- The faces node never fingerprinted a face again once it had been missed
+  for one frame: the record of its last fingerprint was dropped with the
+  frame's detections, and a missing record read as "not due". A face that
+  stayed in view stayed unnamed; seen as 0 fingerprints in 20 s with a face
+  in view. Now 13 in 15 s.
+- The People page's styles landed inside its template (an edit matched the
+  first `</template>`, not the last); found in the browser, moved.
+
 ## 2026-12-04/05 — Phase C: gestures, swipes, and whose hand it is
 
 **Built**

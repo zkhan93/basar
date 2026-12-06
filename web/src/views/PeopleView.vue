@@ -1,7 +1,10 @@
 <script setup>
 // People: who is registered, enrol someone, remove them, see who is in view —
-// as tools/people.py does in a terminal, over the same files. Names and
-// counts only: the fingerprints never leave the people folder (AD-16).
+// as tools/people.py does in a terminal, over the same files. Names, counts
+// and each sample's face: the fingerprints never leave the people folder
+// (AD-16). A sample's face is the very image its fingerprint was taken from,
+// so a bad one (a blink, someone else) can be seen and removed, and more
+// added (the user, 2026-12-05).
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { state, live } from "../store.js";
 import { get, post, remove } from "../api.js";
@@ -31,14 +34,49 @@ async function refresh() {
 watch(() => state.registry.people, refresh);
 onMounted(refresh);
 
-async function enrol() {
+async function enrol(add = false, who = name.value.trim()) {
   error.value = "";
   try {
-    const out = await post("/api/people", { name: name.value.trim(), seconds: seconds.value });
+    const out = await post("/api/people", { name: who, seconds: seconds.value, add });
     state.job = out.job;
   } catch (e) {
     error.value = e.message;
   }
+}
+
+// One person's samples, each with its face.
+const open = ref(null);
+const samples = ref([]);
+async function show(p) {
+  if (open.value === p.name) {
+    open.value = null;
+    return;
+  }
+  open.value = p.name;
+  await loadSamples();
+}
+async function loadSamples() {
+  if (!open.value) return;
+  try {
+    samples.value = (await get(`/api/people/${encodeURIComponent(open.value)}/samples`)).samples;
+  } catch (e) {
+    samples.value = [];
+    loadError.value = e.message;
+  }
+}
+watch(() => state.registry.people, loadSamples);
+// An enrolment that just finished may have added to the open person.
+watch(() => state.job?.state, (s) => s && s !== "running" && loadSamples());
+
+async function dropSample(i) {
+  try {
+    const out = await remove(`/api/people/${encodeURIComponent(open.value)}/samples/${i}`);
+    if (!out.left) open.value = null;
+  } catch (e) {
+    loadError.value = e.message;
+  }
+  await refresh();
+  await loadSamples();
 }
 
 async function drop(p) {
@@ -85,15 +123,41 @@ function who(f) {
       <div class="panel scroll">
         <table v-if="people.length">
           <thead>
-            <tr><th>Name</th><th>Fingerprints</th><th class="wide">Enrolled</th><th></th></tr>
+            <tr><th>Name</th><th>Samples</th><th class="wide">Enrolled</th><th></th></tr>
           </thead>
           <tbody>
-            <tr v-for="p in people" :key="p.name">
-              <td><strong>{{ p.name }}</strong></td>
-              <td class="num">{{ p.fingerprints }}</td>
-              <td class="meta wide">{{ p.enrolled || "?" }}</td>
-              <td><button class="danger" :disabled="busy" @click="drop(p)">Remove</button></td>
-            </tr>
+            <template v-for="p in people" :key="p.name">
+              <tr>
+                <td><strong>{{ p.name }}</strong></td>
+                <td class="num">
+                  {{ p.fingerprints }}
+                  <span v-if="p.crops < p.fingerprints" class="meta">({{ p.crops }} with a face)</span>
+                </td>
+                <td class="meta wide">{{ p.enrolled || "?" }}</td>
+                <td class="actions">
+                  <button @click="show(p)">{{ open === p.name ? "Hide" : "Samples" }}</button>
+                  <button :disabled="busy || !!elsewhere" @click="enrol(true, p.name)">Add more</button>
+                  <button class="danger" :disabled="busy" @click="drop(p)">Remove</button>
+                </td>
+              </tr>
+              <tr v-if="open === p.name">
+                <td colspan="4">
+                  <div class="samples">
+                    <figure v-for="sm in samples" :key="sm.index">
+                      <img v-if="sm.crop" :src="sm.crop" :alt="`sample ${sm.index}`" />
+                      <div v-else class="noface">no face saved</div>
+                      <button class="danger small" :disabled="busy" title="Remove this sample" @click="dropSample(sm.index)">✕</button>
+                    </figure>
+                  </div>
+                  <p class="hint">
+                    The face each fingerprint was taken from. Remove any that is not
+                    {{ p.name }}, or blurred; “Add more” records {{ seconds }} s more and keeps these —
+                    from where the camera will see them, the way they sit.
+                  </p>
+                </td>
+              </tr>
+            </template>
+
           </tbody>
         </table>
         <p v-else class="hint">No one registered — anyone's gestures count.</p>
@@ -147,3 +211,20 @@ function who(f) {
     </section>
   </div>
 </template>
+
+<style scoped>
+.actions { white-space: nowrap; }
+.actions button + button { margin-left: 4px; }
+.samples { display: flex; flex-wrap: wrap; gap: 6px; }
+.samples figure { position: relative; margin: 0; }
+.samples img, .samples .noface {
+  width: 84px; height: 84px; border-radius: 6px; object-fit: cover; display: block;
+}
+.samples .noface {
+  display: flex; align-items: center; justify-content: center; text-align: center;
+  font-size: 11px; opacity: 0.6; border: 1px dashed currentColor;
+}
+.samples button.small {
+  position: absolute; top: 2px; right: 2px; padding: 0 5px; line-height: 18px; font-size: 11px;
+}
+</style>

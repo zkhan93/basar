@@ -257,10 +257,21 @@ motion. A "the body is moving" input will be needed to quiet the motion
 node then (and later, to subtract the body's own turn) — planned with the
 body, not before.
 
-### 3.5 Planned
+### 3.5 Face crops
 
-Crops of new faces as their own output (JPEG, per track, never a stream —
-AD-2), for an enrolment view. Detection-accuracy conformance cases, which
+With `--crops`, the faces node sends, on an output of its own (`crop`), the
+112×112 straightened face each fingerprint was taken from: `rgb8`, metadata
+`width`, `height`, `track`, `captured_ns` — the same `(track, captured_ns)`
+as the `fingerprint` event it belongs to. About one a second per face,
+never a stream, and only to the web node: pixels stay off ZeroMQ (AD-2).
+The web node keeps the last ~300 and serves them at
+`/api/crops/<track>/<captured_ns>.jpg`; an enrolment saves each sample's
+face beside its fingerprint (`people/<name>/`), so samples can be looked at
+and a bad one removed.
+
+### 3.6 Planned
+
+Detection-accuracy conformance cases, which
 need photographs with known faces and objects and a licence to keep them in
 the repo; until then the faces and objects nodes are held to the contract
 cases, and checked live.
@@ -274,10 +285,19 @@ publishes each event on a ZeroMQ PUB socket:
 
 | Topic | Frames | Content |
 | --- | --- | --- |
-| `event` | 2: topic, JSON | every event, byte-for-byte the JSON the node published |
+| `basar.event` | 2: topic, JSON | every event, byte-for-byte the JSON the node published |
 
-The endpoint is `--endpoint` or `BASAR_ZMQ_PUB`, default
-`tcp://127.0.0.1:5560` (Raneen uses 5555). `--stdout` also prints every
+The topic was `event` until 2026-12-05; on the house broker other publishers
+use plain words too, so Basar's is namespaced (`--topic`). Subscribe to the
+prefix `basar.`.
+
+The endpoint the bridge binds is `--endpoint` or `BASAR_ZMQ_PUB`, default
+`tcp://127.0.0.1:5560` (Raneen uses 5555). `--upstream` (repeatable) also
+connects the same socket to a broker's publisher side: robot.yml sends
+everything to the house broker on the NAS, `tcp://192.168.1.71:5570`, so a
+consumer anywhere subscribes at `tcp://192.168.1.71:5571` without knowing
+which machine runs Basar. Pub/sub never waits: a slow or absent subscriber,
+or a broker that is down, costs Basar nothing. `--stdout` also prints every
 event, one per line. The bridge adds nothing and changes nothing: what a
 ZeroMQ subscriber reads is what the dataflow carried.
 

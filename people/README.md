@@ -1,10 +1,15 @@
 # People
 
 The people Basar knows, one JSON file each — a few fingerprints of their
-face, as the faces node takes them. Not in git: they are your family's faces.
+face, as the faces node takes them — and beside it a folder of the faces
+those fingerprints were taken from (`<name>/<captured_ns>.jpg`), to look at
+in the web app's People page. Not in git: they are your family's faces.
 
     .venv/bin/python tools/people.py enrol zeeshan   # 30 s of your face, sitting as you will
     .venv/bin/python tools/people.py list
+    .venv/bin/python tools/people.py enrol zeeshan --add   # more samples, keeping these
+    .venv/bin/python tools/people.py samples zeeshan       # each sample's face file
+    .venv/bin/python tools/people.py remove-sample zeeshan 3
     .venv/bin/python tools/people.py remove zeeshan
     .venv/bin/python tools/people.py test            # who is in view, live
 
